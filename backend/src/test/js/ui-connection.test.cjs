@@ -122,6 +122,66 @@ function catalogFixture(){return {revision:1,candidates:[
 ]};}
 function treeText(el){return [el.textContent,...(el.children||[]).map(treeText)].join(' ');}
 function radio(f,index=0){return f.element('source-cards').children[index].children[0].children[0];}
+
+test('source readiness requires supported video and compatible audio, never duration alone',async()=>{
+ const f=fixture('#valid');await tick();const catalog=catalogFixture();
+ Object.assign(f.state,{phase:'DISCOVERING',catalog});f.emit();
+ const card=()=>treeText(f.element('source-cards').children[0]);
+ assert.match(card(),/Бракує даних/);assert.doesNotMatch(card(),/Можна перевірити вибір|готове до завантаження/i);
+ const v=catalog.candidates[0].variants[0];v.playlistStatus='VOD_METADATA_VALID';catalog.revision++;f.emit();
+ assert.match(card(),/Бракує даних/); // A known video playlist does not imply a known separate audio playlist.
+ v.audio[0].playlistStatus='VOD_METADATA_VALID';catalog.revision++;f.emit();
+ assert.match(card(),/Можна перевірити вибір/);assert.match(card(),/ще не перевірені/);
+ v.audio[0].playlistStatus='UNSUPPORTED_OR_INVALID';catalog.revision++;f.emit();
+ assert.match(card(),/Бракує даних/); // V2 remains unobserved and may work.
+ f.state.catalog.candidates[0].variants[1].playlistStatus='UNSUPPORTED_OR_INVALID';f.state.catalog.revision++;f.emit();
+ assert.match(card(),/Непідтримуваний плейлист/);
+});
+
+test('mixed source preserves usable audio and explains the selected incompatible combination',async()=>{
+ const f=fixture('#valid');await tick();const catalog=catalogFixture(),v=catalog.candidates[0].variants[0];
+ v.playlistStatus='VOD_METADATA_VALID';v.audio[0].playlistStatus='UNSUPPORTED_OR_INVALID';
+ v.audio.push({id:'A2',source:'IN_BAND_DECLARED',playlistStatus:'NOT_REQUIRED',language:'en'});
+ Object.assign(f.state,{phase:'DISCOVERING',catalog,discoveryId:'job'});f.emit();
+ assert.match(treeText(f.element('source-cards').children[0]),/Можна перевірити вибір/);
+ assert.match(treeText(f.element('source-cards').children[0]),/Частина якостей або аудіодоріжок несумісна/);
+ radio(f).checked=true;radio(f).events.change();await tick();
+ f.element('variant').value='V1';f.element('variant').events.change();
+ assert.equal(f.element('prepare').disabled,true);assert.match(f.element('selection-help').textContent,/Обери сумісну аудіодоріжку/);
+ f.element('audio').value='A1';f.element('audio').events.change();
+ assert.equal(f.element('prepare').disabled,true);assert.match(f.element('selection-help').textContent,/не підтримується чи некоректний/);
+ f.element('audio').value='A2';f.element('audio').events.change();
+ assert.equal(f.element('prepare').disabled,false);assert.match(f.element('selection-help').textContent,/окремого підтвердження/);
+});
+
+test('playlist status refreshes preserve selected quality and recover without reselection',async()=>{
+ const f=fixture('#valid');await tick();const catalog=catalogFixture();
+ Object.assign(f.state,{phase:'DISCOVERING',catalog,discoveryId:'job'});f.emit();
+ assert.match(f.element('selection-help').textContent,/Обери доступне джерело/);
+ radio(f).checked=true;radio(f).events.change();await tick();
+ assert.match(f.element('selection-help').textContent,/Обери якість/);
+ f.element('variant').value='V2';f.element('variant').events.change();
+ assert.equal(f.element('prepare').disabled,false);assert.match(f.element('selection-help').textContent,/відсутні плейлисти/);
+ f.state.catalog.candidates[0].variants[1].playlistStatus='UNSUPPORTED_OR_INVALID';f.state.catalog.revision++;f.emit();
+ assert.equal(f.element('variant').value,'V2');assert.equal(radio(f).checked,true);assert.equal(f.element('prepare').disabled,true);
+ f.state.catalog.candidates[0].variants[1].playlistStatus='VOD_METADATA_VALID';f.state.catalog.revision++;f.emit();
+ assert.equal(f.element('variant').value,'V2');assert.equal(f.element('prepare').disabled,false);
+ f.streams.at(-1).onerror();assert.match(f.element('selection-help').textContent,/Зв’язок втрачено/);
+ f.state.phase='PREFLIGHT';f.emit();assert.equal(f.element('selection-help').hidden,true);
+});
+
+test('blocked cards explain encryption, invalid refresh and unassociated media with accessible text',async()=>{
+ const f=fixture('#valid');await tick();const catalog=catalogFixture(),c=catalog.candidates[0];
+ c.keyTagObserved=true;Object.assign(f.state,{phase:'DISCOVERING',catalog});f.emit();
+ const card=()=>treeText(f.element('source-cards').children[0]);
+ assert.match(card(),/Захищений потік/);assert.match(card(),/Помічено шифрування/);assert.equal(radio(f).disabled,true);
+ assert.match(radio(f)['aria-describedby'],/source-status-C1/);
+ c.keyTagObserved=false;c.metadataUsable=false;catalog.revision++;f.emit();
+ assert.match(card(),/Помилка метаданих/);assert.equal(radio(f).disabled,true);
+ c.metadataUsable=true;c.kind='MEDIA';c.variants=[];catalog.revision++;f.emit();
+ assert.match(card(),/Не пов’язано зі списком якостей/);assert.match(card(),/самостійний вибір поки не підтримується/);
+ assert.equal(radio(f).disabled,true);
+});
 test('cards show attributed metadata and explicit unknowns; audio stays scoped to selected variant',async()=>{
  const f=fixture('#valid');await tick();Object.assign(f.state,{phase:'DISCOVERING',catalog:catalogFixture(),discoveryId:'job'});f.emit();
  const cards=f.element('source-cards').children;assert.equal(cards.length,2);

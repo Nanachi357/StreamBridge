@@ -36,22 +36,55 @@ function sourceDuration(c){
  return (Math.abs(max-min)<0.5?durationLabel(min):`${durationLabel(min)}–${durationLabel(max)}`)+` · за плейлистами якостей (${known.length}/${c.variants.length})`;
 }
 function node(tag,text,className){const el=document.createElement(tag);if(text!==undefined)el.textContent=text;if(className)el.className=className;return el;}
+function playlistState(track){
+ if(track?.playlistStatus==='UNSUPPORTED_OR_INVALID')return 'unsupported';
+ return ['VOD_METADATA_VALID','NOT_REQUIRED'].includes(track?.playlistStatus)?'check':'missing';
+}
+function combinationState(v,a){
+ const video=playlistState(v),audio=!a||a.source==='IN_BAND_DECLARED'?'check':playlistState(a);
+ return [video,audio].includes('unsupported')?'unsupported':[video,audio].includes('missing')?'missing':'check';
+}
+function variantStates(v){return v.audio?.length?v.audio.map(a=>combinationState(v,a)):[combinationState(v)];}
+function sourceAvailability(c){
+ if(c.keyTagObserved)return {title:'Захищений потік',detail:'Помічено шифрування. Це джерело не підтримується; обери інше.',blocked:true};
+ if(c.metadataUsable===false)return {title:'Помилка метаданих',detail:'Останні дані джерела або його доріжки некоректні. Вибір недоступний до коректного оновлення; повтори дію в плеєрі або обери інше джерело.',blocked:true};
+ if(c.kind!=='MASTER')return {title:'Не пов’язано зі списком якостей',detail:'Знайдено окремий плейлист. Його самостійний вибір поки не підтримується. Запусти потрібний плеєр або перемкни якість, щоб отримати список якостей.',blocked:true};
+ const states=c.variants.flatMap(variantStates),partial=states.includes('unsupported');
+ if(states.length&&states.every(s=>s==='unsupported'))return {title:'Непідтримуваний плейлист',detail:'У кожному доступному поєднанні якості й аудіо є непідтримуваний або некоректний плейлист. Обери інше джерело або дочекайся коректного оновлення.'};
+ if(states.includes('check'))return {title:'Можна перевірити вибір',detail:'Є якість із потрібними плейлистами підтримуваної структури. Доступ до сегментів, роздільність і звук ще не перевірені.'+(partial?' Частина якостей або аудіодоріжок несумісна.':'')};
+ return {title:'Бракує даних',detail:'Ще не отримано всіх потрібних плейлистів якості чи аудіо. Можна обрати їх і натиснути «Перевірити вибір» — програма спробує отримати відсутні дані.'+(partial?' Частина вже отриманих плейлистів несумісна.':'')};
+}
+function selectionHelp(v,pinned){
+ const el=$('selection-help');el.hidden=state?.phase!=='DISCOVERING';
+ if(el.hidden){el.textContent='';return;}
+ if(!online)el.textContent='Зв’язок втрачено. Перевірка вибору недоступна до перепідключення.';
+ else if(sending)el.textContent='Виконуємо запит. Зачекай на відповідь.';
+ else if(!selectedCandidateId)el.textContent='Обери доступне джерело в картках вище.';
+ else if(!pinned)el.textContent='Спочатку повтори закріплення джерела кнопкою вище.';
+ else if(!v)el.textContent='Обери якість відео.';
+ else if(v.audio.length&&!$('audio').value)el.textContent='Обери сумісну аудіодоріжку.';
+ else {
+  const audio=v.audio.find(a=>a.id===$('audio').value),status=combinationState(v,audio);
+  el.textContent=status==='unsupported'?'Плейлист вибраної якості або аудіо не підтримується чи некоректний. Обери іншу якість, аудіо або джерело.':status==='missing'?'Вибір можна перевірити: програма спробує отримати відсутні плейлисти. Це ще не підтвердження доступності відео.':'Плейлисти вибраних доріжок мають підтримувану структуру. Натисни «Перевірити вибір» для наступного кроку; завантаження потребуватиме окремого підтвердження.';
+ }
+}
 function sourceCards(){
  $('source-cards').replaceChildren();sourceInputs=[];
  for(const c of choices){
   const card=node('article',undefined,'source-card'),head=node('label',undefined,'source-heading'),input=node('input');
   input.type='radio';input.name='source';input.value=c.id;input.id='source-'+c.id;input.setAttribute('aria-label','Обрати джерело '+c.id);
   input.addEventListener('change',()=>{if(input.checked){selectedCandidateId=c.id;selectedRevision=c.selectionRevision;$('selection-update').textContent='';candidateChanged();pinChoice();}});
-  const blocked=c.metadataUsable===false||c.keyTagObserved||c.kind!=='MASTER';sourceInputs.push({input,blocked});
+  const availability=sourceAvailability(c),blocked=!!availability.blocked;sourceInputs.push({input,blocked});
   head.append(input,node('strong','Джерело '+c.id));card.append(head);
-  const info=node('dl');info.id='source-info-'+c.id;input.setAttribute('aria-describedby',info.id);
+  const status=node('p',undefined,'source-availability');status.id='source-status-'+c.id;
+  status.append(node('strong',availability.title),node('span',availability.detail));card.append(status);
+  const info=node('dl');info.id='source-info-'+c.id;input.setAttribute('aria-describedby',status.id+' '+info.id);
   const players=(c.players?.length?c.players.map(p=>[p.id,p.resource].filter(Boolean).join(' · ')):c.frames||[]);
   const tracks=new Map();for(const v of c.variants)for(const a of v.audio||[])tracks.set(a.id,a);
   const audio=tracks.size?[...tracks.values()].map(audioLabel).join('; ')+(c.variants.some(v=>!v.audio?.length)?'; для частини якостей звук не описано':''):'Окремі доріжки не оголошені; звук може бути у відео';
   for(const [label,value] of [['Плеєр (фрейм)',players.join('; ')||'Не визначено'],['Тривалість',sourceDuration(c)],['Якості (заявлені)',[...new Set(c.variants.map(resolution))].join(', ')||'Не оголошені'],['Аудіо',audio]])info.append(node('dt',label),node('dd',value));
   card.append(info);
   const detail=node('details'),summary=node('summary','Про джерело');detail.append(summary,node('p',c.resource,'muted'),node('p','Назви аудіо взято з відповідної групи HLS. Домени та F-номери позначають фрейми браузера, а не гарантують назву плеєра чи відсутність реклами.','muted'));card.append(detail);
-  if(blocked)card.append(node('p',c.keyTagObserved?'Захищений потік: вибір недоступний.':c.metadataUsable===false?'Метадані некоректні: очікуємо оновлення.':'Плейлист ще не пов’язано зі списком якостей.','muted'));
   $('source-cards').append(card);
  }
 }
@@ -62,7 +95,8 @@ function controls(){
  const pinned=!!selectedCandidateId&&state?.catalog?.pinnedCandidateId===selectedCandidateId;
  for(const {input,blocked} of sourceInputs){input.disabled=!discovering||blocked;input.checked=input.value===selectedCandidateId;}
  $('variant').disabled=!discovering||!selectedCandidateId;$('audio').disabled=!discovering||!v?.audio.length;
- $('prepare').disabled=!discovering||!pinned||!v||!!(v.audio.length&&!$('audio').value);
+ $('prepare').disabled=!discovering||!pinned||!v||!!(v.audio.length&&!$('audio').value)||!!(v&&combinationState(v,v.audio.find(a=>a.id===$('audio').value))==='unsupported');
+ selectionHelp(v,pinned);
  $('pin-retry').hidden=!selectedCandidateId||pinned||state?.phase!=='DISCOVERING';$('pin-retry').disabled=!discovering;
  $('pin-status').textContent=selectedCandidateId&&state?.phase==='DISCOVERING'?(pinned?'Джерело закріплено в кеші. Нові сторонні потоки не скинуть вибір.':sending?'Закріплюємо вибране джерело…':'Закріплення не підтверджено. Повтори спробу перед перевіркою вибору.'):'';
  $('start').disabled=!online||sending||!!state?.workerAlive||state?.status==='RUNNING'||!!state?.choosingFolder;$('page-url').disabled=!!state?.workerAlive;

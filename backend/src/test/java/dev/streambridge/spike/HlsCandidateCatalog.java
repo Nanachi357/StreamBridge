@@ -11,7 +11,10 @@ final class HlsCandidateCatalog {
     // Keep room for the protocol envelope below LocalUiSession's 256 KiB line bound.
     static final int SNAPSHOT_CHARACTERS = 192 * 1024;
     enum AudioSource { UNKNOWN, IN_BAND_DECLARED, SEPARATE_PLAYLIST }
-    record AudioView(String id, String language, String name, AudioSource source, boolean playlistObserved) {
+    // Observation only: valid playlist metadata is not proof of access, codecs or download success.
+    enum PlaylistStatus { NOT_OBSERVED, NOT_REQUIRED, VOD_METADATA_VALID, UNSUPPORTED_OR_INVALID }
+    record AudioView(String id, String language, String name, AudioSource source, boolean playlistObserved,
+                     PlaylistStatus playlistStatus) {
         @Override public String toString() {
             return "AudioView[id=" + id + ", language=" + language + ", source=" + source
                     + ", playlistObserved=" + playlistObserved + ", name omitted]";
@@ -20,7 +23,7 @@ final class HlsCandidateCatalog {
     record PlayerView(String id, String resource) { }
     // An empty audio list means UNKNOWN, never a claim that the variant has no audio.
     record VariantView(String id, String resolution, long bandwidth, boolean playlistObserved,
-                       List<AudioView> audio, BigDecimal durationSeconds) {
+                       List<AudioView> audio, BigDecimal durationSeconds, PlaylistStatus playlistStatus) {
         VariantView { audio = List.copyOf(audio); }
     }
     record CandidateView(String id, String resource, ObservedHlsManifest.Kind kind, List<String> frames,
@@ -48,6 +51,7 @@ final class HlsCandidateCatalog {
         String mediaBody;
         boolean keyEverObserved;
         boolean lastParseValid = true;
+        PlaylistStatus playlistStatus = PlaylistStatus.NOT_OBSERVED;
         long lastSeen;
         long selectionRevision;
         SelectionState selectionState;
@@ -77,6 +81,7 @@ final class HlsCandidateCatalog {
             Entry previous = entries.get(url);
             if (previous != null && previous.lastParseValid) {
                 previous.lastParseValid = false;
+                previous.playlistStatus = PlaylistStatus.UNSUPPORTED_OR_INVALID;
                 revision++;
             }
             throw new IllegalArgumentException("Invalid or unsupported HLS metadata");
@@ -96,6 +101,10 @@ final class HlsCandidateCatalog {
         boolean changed = !parsed.equals(entry.manifest) || !Objects.equals(mediaBody, entry.mediaBody) || !entry.lastParseValid
                 || (entry.frames.size() < 8 && !entry.frames.contains(frame))
                 || (entry.players.size() < 8 && !entry.players.contains(player));
+        // Validate once per changed body, not for every catalog snapshot. No requests are made.
+        if (!Objects.equals(mediaBody, entry.mediaBody) || !entry.lastParseValid) {
+            entry.playlistStatus = playlistStatus(URI.create(url), mediaBody);
+        }
         entry.manifest = parsed; // Retain old metadata on failure, but mark it unusable for choices.
         entry.mediaBody = mediaBody;
         entry.lastParseValid = true;
@@ -228,10 +237,11 @@ final class HlsCandidateCatalog {
                     String language = track.language().matches("[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*") ? track.language() : "und";
                     audio.add(new AudioView("A" + (manifest.audio().indexOf(track) + 1), language, displayName(track.name()),
                             track.uri() == null ? AudioSource.IN_BAND_DECLARED : AudioSource.SEPARATE_PLAYLIST,
-                            track.uri() != null && mediaObserved(track.uri())));
+                            track.uri() != null && mediaObserved(track.uri()),
+                            track.uri() == null ? PlaylistStatus.NOT_REQUIRED : playlistStatus(track.uri())));
                 }
                 variants.add(new VariantView("V" + (v + 1), variant.resolution(), variant.bandwidth(), mediaObserved(variant.uri()), audio,
-                        duration(variant.uri())));
+                        duration(variant.uri()), playlistStatus(variant.uri())));
             }
             boolean protectedMedia=entry.keyEverObserved
                     || manifest.variants().stream().anyMatch(v -> keyObserved(v.uri()))
@@ -251,6 +261,24 @@ final class HlsCandidateCatalog {
     private boolean mediaObserved(URI uri) {
         Entry entry = entries.get(uri.toString());
         return entry != null && entry.manifest.kind() == ObservedHlsManifest.Kind.MEDIA;
+    }
+
+    private PlaylistStatus playlistStatus(URI uri) {
+        Entry entry = entries.get(uri.toString());
+        if (entry == null) return PlaylistStatus.NOT_OBSERVED;
+        if (!entry.lastParseValid || entry.manifest.kind() != ObservedHlsManifest.Kind.MEDIA)
+            return PlaylistStatus.UNSUPPORTED_OR_INVALID;
+        return entry.playlistStatus;
+    }
+
+    private static PlaylistStatus playlistStatus(URI uri, String body) {
+        if (body == null) return PlaylistStatus.NOT_OBSERVED;
+        try {
+            HlsVodPlaylist.parse(uri, body);
+            return PlaylistStatus.VOD_METADATA_VALID;
+        } catch (IllegalArgumentException unsupported) {
+            return PlaylistStatus.UNSUPPORTED_OR_INVALID;
+        }
     }
 
     private BigDecimal duration(URI uri) {

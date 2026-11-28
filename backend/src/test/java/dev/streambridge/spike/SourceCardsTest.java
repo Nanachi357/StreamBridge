@@ -26,7 +26,7 @@ class SourceCardsTest {
                 """;
         catalog.observe("https://example.org/master?private-token", "https://player.example/watch?secret", "F1", master);
         catalog.observe("https://example.org/high.m3u8", "https://player.example/watch?secret", "F1",
-                "#EXTM3U\n#EXTINF:1444.026192,\na.ts\n#EXT-X-ENDLIST");
+                "#EXTM3U\n#EXT-X-TARGETDURATION:1445\n#EXTINF:1444.026192,\na.ts\n#EXT-X-ENDLIST");
         catalog.observe("https://other.example/master", "https://player.example/watch?secret", "F2",
                 "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nv.m3u8");
         var session = new LocalUiSession(root, (url, dir, browser) -> { throw new AssertionError("No real worker in UI rendering test"); });
@@ -47,6 +47,7 @@ class SourceCardsTest {
             page.evaluate("json => display(JSON.parse(json))", UiProtocol.json(snapshot));
             assertEquals(2, page.locator(".source-card").count());
             String first = page.locator(".source-card").nth(0).innerText();
+            assertTrue(first.contains("Бракує даних")); // Separate audio has not been observed.
             assertTrue(first.contains("24:04"));assertTrue(first.contains("1/2"));assertTrue(first.contains("1920×1080, 1280×720"));
             assertTrue(first.contains("F1"));assertTrue(page.locator(".source-card").nth(1).innerText().contains("F2"));
             assertTrue(first.contains("<img src=x onerror=alert(1)>"));
@@ -57,6 +58,21 @@ class SourceCardsTest {
             assertTrue(page.locator("#audio").innerText().contains("Ukrainian"));
             assertFalse(page.locator("#audio").innerText().contains("English"));
             page.locator("#audio").selectOption("A1");assertFalse(page.locator("#prepare").isDisabled());
+            assertTrue(page.locator("#selection-help").innerText().contains("відсутні плейлисти"));
+            catalog.observe("https://example.org/uk.m3u8", "https://player.example/", "F1",
+                    "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\na.ts\n#EXT-X-ENDLIST");
+            page.evaluate("json => display(JSON.parse(json))", UiProtocol.json(Map.of("version",version.incrementAndGet(),"phase","DISCOVERING","status","RUNNING","catalog",catalog.versionedSnapshot())));
+            assertTrue(page.locator("#source-status-C1").innerText().contains("Можна перевірити вибір"));
+            assertEquals("A1", page.locator("#audio").inputValue());
+            catalog.observe("https://example.org/uk.m3u8", "https://player.example/", "F1",
+                    "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\na.ts");
+            page.evaluate("json => display(JSON.parse(json))", UiProtocol.json(Map.of("version",version.incrementAndGet(),"phase","DISCOVERING","status","RUNNING","catalog",catalog.versionedSnapshot())));
+            assertTrue(page.locator("#prepare").isDisabled());
+            assertTrue(page.locator("#selection-help").innerText().contains("не підтримується чи некоректний"));
+            catalog.observe("https://example.org/uk.m3u8", "https://player.example/", "F1",
+                    "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\na.ts\n#EXT-X-ENDLIST");
+            page.evaluate("json => display(JSON.parse(json))", UiProtocol.json(Map.of("version",version.incrementAndGet(),"phase","DISCOVERING","status","RUNNING","catalog",catalog.versionedSnapshot())));
+            assertFalse(page.locator("#prepare").isDisabled());
             for(int i=0;i<130;i++)catalog.observe("https://ads.example/"+i+"/master","https://ads.example/",master);
             page.evaluate("json => display(JSON.parse(json))",UiProtocol.json(Map.of("version",version.incrementAndGet(),"phase","DISCOVERING","status","RUNNING","catalog",catalog.versionedSnapshot())));
             assertTrue(page.locator("#source-C1").isChecked());assertEquals("V1",page.locator("#variant").inputValue());assertEquals("A1",page.locator("#audio").inputValue());assertFalse(page.locator("#prepare").isDisabled());

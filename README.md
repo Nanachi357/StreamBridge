@@ -18,6 +18,9 @@ paywalls, CAPTCHA and access-control bypasses are outside the project scope.
   or switch players/episodes there to generate media requests.
 - Source cards show requesting frames, declared qualities, associated audio and
   observed duration. Sources are not automatically classified as content or ads.
+  Each card explains missing playlist data, metadata readiness or incompatibility.
+  Readiness describes observed playlist structure, not verified media availability;
+  missing playlists can still be requested through **Check selection**.
 - Search continues until selection, cancellation or a browser lifecycle/error
   event ends it. There is no three-minute observation limit or cumulative
   24-playlist stop. Bounded caches and individual request timeouts still apply;
