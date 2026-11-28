@@ -4,9 +4,10 @@ An experimental local Windows application for discovering media requested by a
 browser and saving supported HLS video as MP4. Created and maintained by
 [Vladyslav Ponomarenko (Nanachi357)](https://github.com/Nanachi357).
 
-**Development preview, before `v0.1.0-alpha.1`.** This repository contains working
-experiments and a local UI pilot, not a universal downloader or a finished
-installer. Use only content you own or are authorized to save. DRM, authentication,
+**Experimental alpha.** See [Releases](https://github.com/Nanachi357/StreamBridge/releases)
+for published Windows installers and their matching source materials. Until a
+release is listed, use the development instructions below.
+Use only content you own or are authorized to save. DRM, authentication,
 paywalls, CAPTCHA and access-control bypasses are outside the project scope.
 
 ## What works
