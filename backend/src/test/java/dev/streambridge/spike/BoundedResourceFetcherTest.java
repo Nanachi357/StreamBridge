@@ -3,6 +3,9 @@ package dev.streambridge.spike;
 import com.sun.net.httpserver.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.apache.hc.client5.http.classic.methods.HttpGet;
+import org.apache.hc.core5.io.CloseMode;
+import org.apache.hc.core5.io.ModalCloseable;
 import javax.net.ssl.*;
 import java.io.*;
 import java.net.*;
@@ -257,6 +260,102 @@ class BoundedResourceFetcherTest {
         failure(CLOSED, () -> fetcher.fetch(URI.create("https://example.org"), LIMITS));
         assertThrows(IllegalArgumentException.class, () -> limits(0, 0, 1000, 1000));
         assertThrows(IllegalArgumentException.class, () -> limits(10, 6, 1000, 1000));
+    }
+
+    @Test void poolShutdownWaitsForInFlightCancellationCallback() throws Exception {
+        var attempt = new BoundedResourceFetcher.Attempt();
+        var request = new HttpGet("https://fixture.example/");
+        var callbackEntered = new CountDownLatch(1);
+        var releaseCallback = new CountDownLatch(1);
+        var cleanupStarted = new CountDownLatch(1);
+        var poolClosed = new CountDownLatch(1);
+        var closeCount = new AtomicInteger();
+        var client = new ModalCloseable() {
+            @Override public void close() { fail("graceful close could drain the body"); }
+            @Override public void close(CloseMode mode) {
+                assertEquals(CloseMode.IMMEDIATE, mode);
+                closeCount.incrementAndGet();
+                poolClosed.countDown();
+            }
+        };
+        var endpointReturned = new AtomicBoolean();
+        request.setDependency(() -> {
+            callbackEntered.countDown();
+            try { assertTrue(releaseCallback.await(5, TimeUnit.SECONDS)); }
+            catch (InterruptedException e) { throw new AssertionError(e); }
+            assertEquals(1, poolClosed.getCount(), "pool closed before endpoint return");
+            endpointReturned.set(true);
+            return true;
+        });
+        attempt.request.set(request);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var cancel = executor.submit(attempt::cancel);
+            try {
+                assertTrue(callbackEntered.await(3, TimeUnit.SECONDS));
+                assertTrue(request.isCancelled(), "cancel flag precedes callback completion");
+                var cleanup = executor.submit(() -> {
+                    cleanupStarted.countDown();
+                    attempt.finish(request, client, null);
+                    return null;
+                });
+                assertTrue(cleanupStarted.await(3, TimeUnit.SECONDS));
+                assertFalse(poolClosed.await(200, TimeUnit.MILLISECONDS), "cleanup overtook cancellation");
+                releaseCallback.countDown();
+                cancel.get(3, TimeUnit.SECONDS);
+                cleanup.get(3, TimeUnit.SECONDS);
+                assertTrue(endpointReturned.get());
+                assertEquals(0, poolClosed.getCount());
+                assertNull(attempt.request.get());
+                attempt.cancel(); // Repeated cancellation cannot touch the disposed transport.
+                assertEquals(1, closeCount.get());
+            } finally { releaseCallback.countDown(); }
+        }
+    }
+
+    @Test void concurrentCloseCancelsStalledHeadersAndBodyWithoutRacingPoolShutdown() throws Exception {
+        // Long network deadlines ensure a passing result comes from cancellation, not an idle timeout.
+        var longLimits = limits(1024, 0, 15000, 10000);
+        for (int round = 0; round < 100; round++) {
+            boolean body = round % 2 != 0;
+            var entered = new CountDownLatch(1);
+            var release = new CountDownLatch(1);
+            var closeTogether = new CountDownLatch(1);
+            var worker = new AtomicReference<Thread>();
+            try (var executor = Executors.newFixedThreadPool(3);
+                 var fixture = new Fixture(e -> {
+                     if (body) {
+                         e.sendResponseHeaders(200, 100);
+                         e.getResponseBody().write(1);
+                         e.getResponseBody().flush();
+                     }
+                     entered.countDown();
+                     try { release.await(); } catch (InterruptedException ignored) { }
+                 });
+                 var fetcher = new BoundedResourceFetcher(uri -> {
+                     worker.set(Thread.currentThread());
+                     return fixture.allow(uri);
+                 })) {
+                var fetched = executor.submit(() -> assertThrows(BoundedResourceFetcher.FetchException.class,
+                        () -> fetcher.fetch(fixture.uri("/cancel"), longLimits)));
+                try {
+                    assertTrue(entered.await(3, TimeUnit.SECONDS), "request did not reach fixture");
+                    Callable<Void> close = () -> { closeTogether.await(); fetcher.close(); return null; };
+                    var first = executor.submit(close);
+                    var second = executor.submit(close);
+                    closeTogether.countDown();
+                    first.get(3, TimeUnit.SECONDS);
+                    second.get(3, TimeUnit.SECONDS);
+                    assertEquals(CANCELLED, fetched.get(3, TimeUnit.SECONDS).failure(), "round " + round);
+                    worker.get().join(3000);
+                    assertFalse(worker.get().isAlive(), "HTTP worker survived cancellation");
+                    failure(CLOSED, () -> fetcher.fetch(fixture.uri("/after-close"), longLimits));
+                    assertEquals(1, fixture.hits.get());
+                } finally {
+                    closeTogether.countDown();
+                    release.countDown();
+                }
+            } finally { release.countDown(); }
+        }
     }
 
     @Test void defaultTlsRejectsUntrustedCertificate(@TempDir Path directory) throws Exception {

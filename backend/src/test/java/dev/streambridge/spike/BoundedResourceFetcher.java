@@ -9,6 +9,7 @@ import org.apache.hc.client5.http.impl.io.ManagedHttpClientConnectionFactory;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
 import org.apache.hc.core5.http.config.Http1Config;
 import org.apache.hc.core5.io.CloseMode;
+import org.apache.hc.core5.io.ModalCloseable;
 import org.apache.hc.core5.util.Timeout;
 import java.io.*;
 import java.net.*;
@@ -212,15 +213,7 @@ final class BoundedResourceFetcher implements AutoCloseable {
                 attempt.check();
                 throw failure;
             } finally {
-                // Abort BEFORE closing streams/entities: close can otherwise drain an oversized body.
-                request.cancel();
-                client.close(CloseMode.IMMEDIATE);
-                if (response != null) {
-                    // The transport is already aborted. Entity cleanup may report a truncated
-                    // body; that must not replace the result or original policy failure.
-                    try { response.close(); } catch (IOException ignoredAfterAbort) { }
-                }
-                attempt.request.compareAndSet(request, null);
+                attempt.finish(request, client, response);
             }
         }
     }
@@ -241,14 +234,32 @@ final class BoundedResourceFetcher implements AutoCloseable {
         }
     }
 
-    private static final class Attempt {
+    static final class Attempt {
         final AtomicBoolean cancelled = new AtomicBoolean();
         final AtomicReference<HttpGet> request = new AtomicReference<>();
         volatile Thread thread;
-        void cancel() {
+        synchronized void cancel() {
             cancelled.set(true);
-            HttpGet current = request.get(); if (current != null) current.cancel();
-            Thread running = thread; if (running != null) running.interrupt();
+            try {
+                HttpGet current = request.get(); if (current != null) current.cancel();
+            } finally {
+                Thread running = thread; if (running != null) running.interrupt();
+            }
+        }
+        // HttpGet marks itself cancelled BEFORE its callback finishes returning the endpoint.
+        // Serialize pool shutdown with that callback; a second cancel() alone is not a join.
+        // This monitor is never held during DNS, executeOpen, body reads or worker joins.
+        synchronized void finish(HttpGet current, ModalCloseable client,
+                                 org.apache.hc.core5.http.ClassicHttpResponse response) throws IOException {
+            try {
+                // Abort BEFORE closing streams/entities: close can otherwise drain an oversized body.
+                try { current.cancel(); }
+                finally { client.close(CloseMode.IMMEDIATE); }
+                if (response != null) {
+                    // The transport is already aborted; ignore truncated-body cleanup errors.
+                    try { response.close(); } catch (IOException ignoredAfterAbort) { }
+                }
+            } finally { request.compareAndSet(current, null); }
         }
         void check() throws FetchException {
             if (cancelled.get() || Thread.currentThread().isInterrupted()) throw new FetchException(Failure.CANCELLED);
