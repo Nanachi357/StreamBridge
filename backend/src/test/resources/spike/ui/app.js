@@ -9,6 +9,7 @@ function readKey(){
 readKey();
 let state, catalogRevision=-1, choices=[], events, sending=false, online=false;
 let selectedCandidateId='', selectedRevision=0, sourceInputs=[];
+let playbackRenderKey='';
 let previewToken='';
 function previewMillis(){return Number($('preview-seconds').value)*1000;}
 function validPreviewDuration(){const n=previewMillis();return Number.isFinite(n)&&Math.abs(n-Math.round(n))<0.000001&&n>=1&&Math.round(n)<=state?.review?.previewMaximumMillis;}
@@ -68,12 +69,33 @@ function selectionHelp(v,pinned){
   el.textContent=status==='unsupported'?'Плейлист вибраної якості або аудіо не підтримується чи некоректний. Обери іншу якість, аудіо або джерело.':status==='missing'?'Вибір можна перевірити: програма спробує отримати відсутні плейлисти. Це ще не підтвердження доступності відео.':'Плейлисти вибраних доріжок мають підтримувану структуру. Натисни «Перевірити вибір» для наступного кроку; завантаження потребуватиме окремого підтвердження.';
  }
 }
+function selectSource(c){selectedCandidateId=c.id;selectedRevision=c.selectionRevision;$('selection-update').textContent='';candidateChanged();pinChoice();}
+function playbackSuggestion(){
+ const panel=$('playback-panel');panel.hidden=state?.phase!=='DISCOVERING';
+ if(panel.hidden){playbackRenderKey='';return;}
+ const p=state?.playback||{},matches=(p.matches||[]).filter(m=>choices.some(c=>c.id===m.candidateId));
+ const renderKey=JSON.stringify([online,sending,selectedCandidateId,p,choices.map(c=>[c.id,c.selectionRevision,!!sourceAvailability(c).blocked])]);
+ if(renderKey===playbackRenderKey)return;playbackRenderKey=renderKey;
+ $('playback-choices').replaceChildren();
+ const titles={WAITING:'Натисни Play у потрібному плеєрі',UNMATCHED:'Відео відтворюється, але відповідне джерело ще не визначено',MATCHED:'Ймовірно, це відео, яке ти відтворюєш',AMBIGUOUS:'Є кілька можливих відповідностей відтворенню'};
+ $('playback-status').textContent=online?(titles[p.state]||titles.WAITING):'Зв’язок втрачено — дані про відтворення можуть бути застарілими';
+ $('playback-help').textContent=(selectedCandidateId?`Твій вибір ${selectedCandidateId} збережено. Відтворення іншого відео чи реклами його не перемикає. `:'')+(p.state==='AMBIGUOUS'?'Зупини інші плеєри або обери джерело вручну. ':p.state==='UNMATCHED'?'Зачекай на запити плеєра або зміни якість. DASH, прямі MP4 та захищені відео можуть не підтримуватися. ':'')+'Підказка враховує відтворення й запити плеєра, але не відрізняє рекламу гарантовано. Вибір підтверджуєш ти; завантажуватиметься повне відео.';
+ const seen=new Set();
+ for(const match of matches){
+  if(seen.has(match.candidateId))continue;seen.add(match.candidateId);
+  const c=choices.find(c=>c.id===match.candidateId),row=node('div'),text=`Джерело ${c.id} · ${match.playerId}${match.durationSeconds>0?' · '+durationLabel(match.durationSeconds):''}${match.width>0&&match.height>0?' · відтворюється '+match.width+'×'+match.height:''}`;
+  const button=node('button',selectedCandidateId===c.id?'Вибрано':selectedCandidateId?'Змінити вибір на '+c.id:'Обрати це відео');
+  button.type='button';button.setAttribute('data-candidate',c.id);
+  button.disabled=!online||sending||selectedCandidateId===c.id||!!sourceAvailability(c).blocked;
+  button.addEventListener('click',()=>selectSource(c));row.append(node('p',text),button);$('playback-choices').append(row);
+ }
+}
 function sourceCards(){
  $('source-cards').replaceChildren();sourceInputs=[];
  for(const c of choices){
   const card=node('article',undefined,'source-card'),head=node('label',undefined,'source-heading'),input=node('input');
   input.type='radio';input.name='source';input.value=c.id;input.id='source-'+c.id;input.setAttribute('aria-label','Обрати джерело '+c.id);
-  input.addEventListener('change',()=>{if(input.checked){selectedCandidateId=c.id;selectedRevision=c.selectionRevision;$('selection-update').textContent='';candidateChanged();pinChoice();}});
+  input.addEventListener('change',()=>{if(input.checked)selectSource(c);});
   const availability=sourceAvailability(c),blocked=!!availability.blocked;sourceInputs.push({input,blocked});
   head.append(input,node('strong','Джерело '+c.id));card.append(head);
   const status=node('p',undefined,'source-availability');status.id='source-status-'+c.id;
@@ -91,6 +113,7 @@ function sourceCards(){
 function candidateChanged(){const c=choices.find(c=>c.id===selectedCandidateId);options($('variant'),'Обери якість',(c?.variants||[]).map(v=>[v.id,`${resolution(v)} · ${Math.round(v.bandwidth/1000)} кбіт/с${v.durationSeconds>0?' · '+durationLabel(v.durationSeconds):''}`]));variantChanged();}
 function variantChanged(){const v=variant();options($('audio'),v?.audio?.length?'Обери звук':'Окрему доріжку не оголошено',(v?.audio||[]).map(a=>[a.id,audioLabel(a)]));$('audio-note').textContent=v&&!v.audio.length?'Звук може бути всередині відеосегментів; його наявність буде перевірено.':'';controls();}
 function controls(){
+ playbackSuggestion();
  const discovering=online&&!sending&&state?.phase==='DISCOVERING',v=variant();
  const pinned=!!selectedCandidateId&&state?.catalog?.pinnedCandidateId===selectedCandidateId;
  for(const {input,blocked} of sourceInputs){input.disabled=!discovering||blocked;input.checked=input.value===selectedCandidateId;}

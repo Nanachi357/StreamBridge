@@ -182,6 +182,42 @@ function catalogFixture(){return {revision:1,candidates:[
 function treeText(el){return [el.textContent,...(el.children||[]).map(treeText)].join(' ');}
 function radio(f,index=0){return f.element('source-cards').children[index].children[0].children[0];}
 
+test('playback recommendation requires explicit choice and ad playback never replaces it',async()=>{
+ const f=fixture('#valid');await tick();
+ Object.assign(f.state,{phase:'DISCOVERING',catalog:catalogFixture(),discoveryId:'job',playback:{state:'MATCHED',matches:[{candidateId:'C1',playerId:'F1',videoId:'v1',durationSeconds:1444,width:1280,height:720}]}});f.emit();
+ assert.match(f.element('playback-status').textContent,/Ймовірно/);
+ assert.equal(f.requests.filter(r=>r.url==='/api/pin').length,0);
+ f.element('playback-choices').children[0].children[1].events.click();await tick();
+ assert.equal(f.state.catalog.pinnedCandidateId,'C1');assert.equal(radio(f).checked,true);
+ f.element('variant').value='V1';f.element('variant').events.change();f.element('audio').value='A1';
+ f.state.playback={state:'MATCHED',matches:[{candidateId:'C2',playerId:'F1',videoId:'v1',durationSeconds:15}]};f.emit();
+ assert.equal(f.state.catalog.pinnedCandidateId,'C1');assert.equal(radio(f).checked,true);
+ assert.equal(f.element('variant').value,'V1');assert.equal(f.element('audio').value,'A1');
+ assert.equal(f.requests.filter(r=>r.url==='/api/pin').length,1);assert.match(f.element('playback-help').textContent,/Твій вибір C1 збережено/);
+ assert.match(f.element('playback-choices').children[0].children[1].textContent,/Змінити вибір/);
+ f.element('playback-choices').children[0].children[1].events.click();await tick();
+ assert.equal(f.state.catalog.pinnedCandidateId,'C2');assert.equal(f.element('variant').value,'');
+});
+
+test('ambiguous playback stays manual; stale, blocked and disconnected suggestions cannot choose',async()=>{
+ const f=fixture('#valid');await tick();
+ Object.assign(f.state,{phase:'DISCOVERING',catalog:catalogFixture(),playback:{state:'AMBIGUOUS',matches:[{candidateId:'C1',playerId:'F1'},{candidateId:'C2',playerId:'F1'},{candidateId:'C99',playerId:'F9'}]}});f.emit();
+ assert.equal(f.element('playback-choices').children.length,2);assert.match(f.element('playback-status').textContent,/кілька/);
+ assert.equal(f.requests.filter(r=>r.url==='/api/pin').length,0);
+ f.state.catalog.candidates[0].keyTagObserved=true;f.state.catalog.revision++;f.emit();
+ assert.equal(f.element('playback-choices').children[0].children[1].disabled,true);
+ f.streams.at(-1).onerror();assert.equal(f.element('playback-choices').children[1].children[1].disabled,true);
+ assert.match(f.element('playback-status').textContent,/застарілими/);
+ f.state.catalog={revision:5,candidates:[]};f.state.playback={state:'WAITING',matches:[]};f.emit();
+ assert.equal(f.element('playback-choices').children.length,0);assert.match(f.element('playback-status').textContent,/Play/);
+});
+
+test('unsupported playing video is explained without claiming a downloadable source',async()=>{
+ const f=fixture('#valid');await tick();Object.assign(f.state,{phase:'DISCOVERING',playback:{state:'UNMATCHED',matches:[]}});f.emit();
+ assert.match(f.element('playback-status').textContent,/відтворюється/);assert.match(f.element('playback-help').textContent,/DASH/);
+ assert.equal(f.element('playback-choices').children.length,0);assert.equal(f.element('prepare').disabled,true);
+});
+
 test('source readiness requires supported video and compatible audio, never duration alone',async()=>{
  const f=fixture('#valid');await tick();const catalog=catalogFixture();
  Object.assign(f.state,{phase:'DISCOVERING',catalog});f.emit();

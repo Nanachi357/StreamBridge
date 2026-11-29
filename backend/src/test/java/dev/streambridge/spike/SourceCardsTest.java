@@ -44,7 +44,8 @@ class SourceCardsTest {
             page.navigate(app.launchUrl());
             page.waitForFunction("() => !document.querySelector('#start').disabled");
             var snapshot = Map.of("version", 100, "phase", "DISCOVERING", "status", "RUNNING", "catalog", catalog.versionedSnapshot(),
-                    "discoveryBrowser", "edge", "discoveryActivity", Map.of("state", "WAITING_FOR_ACTION", "remainingSeconds", -1));
+                    "discoveryBrowser", "edge", "discoveryActivity", Map.of("state", "WAITING_FOR_ACTION", "remainingSeconds", -1),
+                    "playback",new PlaybackObservation.View("MATCHED",java.util.List.of(new PlaybackObservation.Match("C1","F1","v1",1444,1280,720))));
             page.evaluate("json => display(JSON.parse(json))", UiProtocol.json(snapshot));
             assertTrue(page.locator("#discovery-browser").innerText().contains("Microsoft Edge"));
             assertTrue(page.locator("#discovery-state").innerText().contains("Очікуємо нових дій"));
@@ -57,11 +58,21 @@ class SourceCardsTest {
             assertTrue(first.contains("<img src=x onerror=alert(1)>"));
             assertEquals(0, page.locator("#source-cards img").count());
             assertFalse(first.contains("private-token"));assertFalse(first.contains("?secret"));
-            page.getByLabel("Обрати джерело C1", new Page.GetByLabelOptions().setExact(true)).check();
+            assertTrue(page.locator("#playback-status").innerText().contains("Ймовірно"));
+            assertEquals("",catalog.versionedSnapshot().pinnedCandidateId());
+            page.locator("#playback-choices button[data-candidate=C1]").focus();
+            page.evaluate("() => {for(let i=0;i<3;i++)display({...state})}");
+            assertEquals("C1",page.evaluate("() => document.activeElement.getAttribute('data-candidate')"));
+            page.locator("#playback-choices button[data-candidate=C1]").click();
             page.locator("#variant").selectOption("V1");
             assertTrue(page.locator("#audio").innerText().contains("Ukrainian"));
             assertFalse(page.locator("#audio").innerText().contains("English"));
             page.locator("#audio").selectOption("A1");assertFalse(page.locator("#prepare").isDisabled());
+            page.evaluate("json => display(JSON.parse(json))",UiProtocol.json(Map.of("version",version.incrementAndGet(),"phase","DISCOVERING","status","RUNNING","catalog",catalog.versionedSnapshot(),
+                    "playback",new PlaybackObservation.View("MATCHED",java.util.List.of(new PlaybackObservation.Match("C3","F2","v1",15,640,360))))));
+            assertEquals("C1",catalog.versionedSnapshot().pinnedCandidateId());
+            assertTrue(page.locator("#source-C1").isChecked());assertEquals("A1",page.locator("#audio").inputValue());
+            assertTrue(page.locator("#playback-help").innerText().contains("не перемикає"));
             assertTrue(page.locator("#selection-help").innerText().contains("відсутні плейлисти"));
             catalog.observe("https://example.org/uk.m3u8", "https://player.example/", "F1",
                     "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\na.ts\n#EXT-X-ENDLIST");

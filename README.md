@@ -7,8 +7,8 @@ browser and saving supported HLS video as MP4. Created and maintained by
 **Experimental alpha.** See [Releases](https://github.com/Nanachi357/StreamBridge/releases)
 for published Windows installers and their matching source materials. Until a
 release is listed, use the development instructions below.
-The next candidate is [v0.1.0-alpha.2](docs/releases/v0.1.0-alpha.2.md); it is not
-published by the source changes alone.
+The published prerelease is [v0.1.0-alpha.2](https://github.com/Nanachi357/StreamBridge/releases/tag/v0.1.0-alpha.2).
+Source builds can contain newer changes that are not yet in that installer.
 Use only content you own or are authorized to save. DRM, authentication,
 paywalls, CAPTCHA and access-control bypasses are outside the project scope.
 
@@ -27,6 +27,14 @@ paywalls, CAPTCHA and access-control bypasses are outside the project scope.
   Each card explains missing playlist data, metadata readiness or incompatibility.
   Readiness describes observed playlist structure, not verified media availability;
   missing playlists can still be requested through **Check selection**.
+- Playback-aware selection (source builds after alpha.2): start the intended video
+  in the discovery window. Advancing playback is correlated with exact observed
+  HLS playlist/segment requests in that frame; duration helps reject unrelated ads.
+  Choose the suggested source explicitly, then select quality/audio as usual.
+  Multiple possible matches remain ambiguous, and unsupported playback is explained.
+  New playback or ads never automatically replace a selected source. Suggestions
+  are advisory, expire when playback evidence is stale, and do not prove downloadability
+  or distinguish content from ads reliably. Full downloads still start at the beginning.
 - Search continues until selection, cancellation or a browser lifecycle/error
   event ends it. There is no three-minute observation limit or cumulative
   24-playlist stop. Bounded caches and individual request timeouts still apply;
