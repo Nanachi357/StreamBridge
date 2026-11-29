@@ -30,6 +30,7 @@ function resolution(v){return v.resolution&&v.resolution!=='unknown'?v.resolutio
 function audioLabel(a){return `${a.name?`${a.name} · `:''}${a.language&&a.language!=='und'?a.language:'Мова невідома'} · ${a.source==='IN_BAND_DECLARED'?'у відео':'окрема доріжка'}`;}
 function durationLabel(seconds){const n=Math.round(seconds);return `${Math.floor(n/3600)?Math.floor(n/3600)+':':''}${String(Math.floor(n/60)%60).padStart(2,'0')}:${String(n%60).padStart(2,'0')}`;}
 function sourceDuration(c){
+ if(c.kind==='MEDIA'&&Number.isFinite(c.durationSeconds)&&c.durationSeconds>0)return durationLabel(c.durationSeconds)+' · за плейлистом';
  const known=c.variants.filter(v=>Number.isFinite(v.durationSeconds)&&v.durationSeconds>0);
  if(!c.variants.length&&Number.isFinite(c.durationSeconds)&&c.durationSeconds>0)return durationLabel(c.durationSeconds)+' · за плейлистом';
  if(!known.length)return 'Ще невідома — немає завершеного плейлиста';
@@ -49,7 +50,12 @@ function variantStates(v){return v.audio?.length?v.audio.map(a=>combinationState
 function sourceAvailability(c){
  if(c.keyTagObserved)return {title:'Захищений потік',detail:'Помічено шифрування. Це джерело не підтримується; обери інше.',blocked:true};
  if(c.metadataUsable===false)return {title:'Помилка метаданих',detail:'Останні дані джерела або його доріжки некоректні. Вибір недоступний до коректного оновлення; повтори дію в плеєрі або обери інше джерело.',blocked:true};
- if(c.kind!=='MASTER')return {title:'Не пов’язано зі списком якостей',detail:'Знайдено окремий плейлист. Його самостійний вибір поки не підтримується. Запусти потрібний плеєр або перемкни якість, щоб отримати список якостей.',blocked:true};
+ if(c.kind==='MEDIA'){
+  const supported=c.variants.length===1&&c.variants[0].playlistStatus==='VOD_METADATA_VALID';
+  return supported
+   ?{title:'Окремий плейлист',detail:'Доступна одна версія відео. Роздільність і звук можна перевірити у фрагменті.'}
+   :{title:'Непідтримуваний плейлист',detail:'Для завантаження потрібен завершений плейлист підтримуваного формату.',blocked:true};
+ }
  const states=c.variants.flatMap(variantStates),partial=states.includes('unsupported');
  if(states.length&&states.every(s=>s==='unsupported'))return {title:'Непідтримуваний плейлист',detail:'У кожному доступному поєднанні якості й аудіо є непідтримуваний або некоректний плейлист. Обери інше джерело або дочекайся коректного оновлення.'};
  if(states.includes('check'))return {title:'Можна перевірити вибір',detail:'Є якість із потрібними плейлистами підтримуваної структури. Доступ до сегментів, роздільність і звук ще не перевірені.'+(partial?' Частина якостей або аудіодоріжок несумісна.':'')};
@@ -110,7 +116,15 @@ function sourceCards(){
   $('source-cards').append(card);
  }
 }
-function candidateChanged(){const c=choices.find(c=>c.id===selectedCandidateId);options($('variant'),'Обери якість',(c?.variants||[]).map(v=>[v.id,`${resolution(v)} · ${Math.round(v.bandwidth/1000)} кбіт/с${v.durationSeconds>0?' · '+durationLabel(v.durationSeconds):''}`]));variantChanged();}
+function candidateChanged(){
+ const c=choices.find(c=>c.id===selectedCandidateId),selector=$('variant');
+ if(c?.kind==='MEDIA'&&c.variants.length===1){
+  const id=c.variants[0].id;
+  selector.replaceChildren(new Option('Оригінал із плеєра',id));
+  selector.value=id;
+ }else options(selector,'Обери якість',(c?.variants||[]).map(v=>[v.id,`${resolution(v)} · ${Math.round(v.bandwidth/1000)} кбіт/с${v.durationSeconds>0?' · '+durationLabel(v.durationSeconds):''}`]));
+ variantChanged();
+}
 function variantChanged(){const v=variant();options($('audio'),v?.audio?.length?'Обери звук':'Окрему доріжку не оголошено',(v?.audio||[]).map(a=>[a.id,audioLabel(a)]));$('audio-note').textContent=v&&!v.audio.length?'Звук може бути всередині відеосегментів; його наявність буде перевірено.':'';controls();}
 function controls(){
  playbackSuggestion();
@@ -202,9 +216,10 @@ function display(next){
  if(newJob||catalog.revision!==catalogRevision){
   const hadSelection=!!selectedCandidateId,oldVariant=$('variant').value,oldAudio=$('audio').value;
   catalogRevision=catalog.revision;choices=catalog.candidates||[];
-  const current=!newJob&&choices.find(c=>c.id===selectedCandidateId&&c.metadataUsable!==false&&!c.keyTagObserved&&c.kind==='MASTER');
+  const current=!newJob&&choices.find(c=>c.id===selectedCandidateId&&!sourceAvailability(c).blocked);
   const unchanged=current&&current.selectionRevision===selectedRevision;
   if(!current){selectedCandidateId='';selectedRevision=0;if(hadSelection)$('selection-update').textContent=catalog.pinNotice==='PIN_METADATA_TOO_LARGE'?'Метадані вибраного джерела перевищили безпечний розмір. Закріплення знято; вибери інше джерело.':'Вибране джерело більше недоступне або сторінка змінилась. Обери джерело повторно.';}
+  else if(!unchanged&&current.kind==='MEDIA'){selectedCandidateId='';selectedRevision=0;$('selection-update').textContent='Вміст вибраного плейлиста змінився. Обери джерело повторно.';}
   else if(!unchanged){selectedRevision=current.selectionRevision;$('selection-update').textContent='Змінилися параметри саме вибраного джерела. Обери якість і аудіо повторно.';}
   if(hadSelection&&catalog.pinNotice==='PIN_METADATA_TOO_LARGE'&&!catalog.pinnedCandidateId)$('selection-update').textContent='Метадані вибраного джерела перевищили безпечний розмір. Закріплення знято; вибери інше джерело.';
   sourceCards();candidateChanged();

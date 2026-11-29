@@ -41,6 +41,8 @@ paywalls, CAPTCHA and access-control bypasses are outside the project scope.
   the selected source is pinned against ordinary cache eviction.
 - Supported finite, unencrypted HLS/MPEG-TS streams can be downloaded, including
   separate audio announced by the master playlist, and remuxed locally with FFmpeg.
+  A standalone VOD playlist offers one original stream. It can be selected
+  manually or from a playback match. Its resolution and bitrate are not declared.
   Video without audio is supported when no audio rendition is declared/selected;
   an explicitly selected audio rendition must be present in the acquired media.
 - Optional preview defaults to five seconds. Expand its settings to change the

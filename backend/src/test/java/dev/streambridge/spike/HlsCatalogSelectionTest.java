@@ -122,7 +122,34 @@ class HlsCatalogSelectionTest {
         assertTrue(failure.getMessage().startsWith("KEY_OBSERVED"));
     }
 
-    @Test void rejectsMissingIdsHiddenChildrenAndUnassociatedMedia() {
+    @Test void selectsStandaloneVodWithOriginalSettingsAndRejectsStaleOrInventedChoices() {
+        String vod = MEDIA + "#EXT-X-ENDLIST\n";
+        catalog.observe(URL, FRAME, "F1", vod);
+        var root = catalog.snapshot().getFirst();
+        catalog.pin(root.selectionRevision(), root.id());
+        var choice = catalog.choosePinned(root.selectionRevision(), root.id(), "V1", "unknown");
+        assertEquals(URL, choice.media().toString());
+        assertEquals("unknown", choice.resolution());
+        var inputs = HlsTransferPlan.build(catalog, choice).inputs();
+        assertEquals(1, inputs.size());
+        assertEquals(1, inputs.getFirst().metadata().segments().size());
+        assertEquals(java.util.List.of("C1"), catalog.playbackSources("F1", "blob:video", java.util.Set.of("https://example.org/s.ts"), 4));
+        assertTrue(catalog.playbackSources("F1", "https://example.org/ad.mp4", java.util.Set.of(URL), 4).isEmpty());
+        assertTrue(catalog.playbackSources("F2", "blob:video", java.util.Set.of(URL), 4).isEmpty());
+        assertTrue(catalog.playbackSources("F1", "blob:video", java.util.Set.of(URL), 30).isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> catalog.choose(revision(), "C1", "V2", "unknown"));
+        assertThrows(IllegalArgumentException.class, () -> catalog.choose(revision(), "C1", "V1", "A1"));
+        catalog.observe(URL, FRAME, "F1", vod.replace("s.ts","new.ts"));
+        assertThrows(IllegalArgumentException.class, () -> catalog.choosePinned(root.selectionRevision(), root.id(), "V1", "unknown"));
+        catalog.observe(URL, FRAME, "F1", MEDIA);
+        assertThrows(IllegalArgumentException.class, this::chooseUnknown);
+        catalog.observe(URL, FRAME, "F1", vod.replace("#EXTINF:", "#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n#EXTINF:"));
+        catalog.observe(URL, FRAME, "F1", vod);
+        assertThrows(IllegalArgumentException.class, this::chooseUnknown);
+        assertTrue(catalog.playbackSources("F1", URL, java.util.Set.of(), 4).isEmpty());
+    }
+
+    @Test void rejectsMissingIdsHiddenChildrenAndUnfinishedMedia() {
         catalog.observe(URL, FRAME, MASTER);
         assertThrows(IllegalArgumentException.class, () -> catalog.choose(revision(), "C99", "V1", "unknown"));
         assertThrows(IllegalArgumentException.class, () -> catalog.choose(revision(), "C1", "V99", "unknown"));
@@ -130,6 +157,18 @@ class HlsCatalogSelectionTest {
         assertThrows(IllegalArgumentException.class, () -> catalog.choose(revision(), "C2", "V1", "unknown"));
         catalog.observe("https://example.org/orphan.m3u8", FRAME, MEDIA);
         assertThrows(IllegalArgumentException.class, () -> catalog.choose(revision(), "C3", "V1", "unknown"));
+    }
+
+    @Test void laterParentTakesOverAStandaloneChildEvenIfParentIsRefreshed() {
+        String mediaUrl = "https://example.org/video.m3u8?secret=child";
+        catalog.observe(mediaUrl, FRAME, "F1", MEDIA + "#EXT-X-ENDLIST\n");
+        catalog.pin(catalog.snapshot().getFirst().selectionRevision(), "C1");
+        catalog.observe(URL, FRAME, "F1", MASTER);
+        assertEquals("", catalog.versionedSnapshot().pinnedCandidateId());
+        assertEquals(java.util.List.of("C2"), catalog.playbackSources("F1", mediaUrl, java.util.Set.of(), 4));
+        catalog.observe(URL, FRAME, "F1", MASTER.replace("video.m3u8","other.m3u8"));
+        assertThrows(IllegalArgumentException.class, this::chooseUnknown);
+        assertTrue(catalog.playbackSources("F1", mediaUrl, java.util.Set.of(), 4).isEmpty());
     }
 
     @Test void commandParserRequiresExplicitRevisionAndEveryChoice() {

@@ -274,7 +274,7 @@ test('blocked cards explain encryption, invalid refresh and unassociated media w
  c.keyTagObserved=false;c.metadataUsable=false;catalog.revision++;f.emit();
  assert.match(card(),/Помилка метаданих/);assert.equal(radio(f).disabled,true);
  c.metadataUsable=true;c.kind='MEDIA';c.variants=[];catalog.revision++;f.emit();
- assert.match(card(),/Не пов’язано зі списком якостей/);assert.match(card(),/самостійний вибір поки не підтримується/);
+ assert.match(card(),/Непідтримуваний плейлист/);assert.match(card(),/завершений плейлист/);
  assert.equal(radio(f).disabled,true);
 });
 test('cards show attributed metadata and explicit unknowns; audio stays scoped to selected variant',async()=>{
@@ -314,7 +314,19 @@ test('failed pin is visible, blocks prepare, and can be retried without losing p
  f.state.rejectPin=false;f.element('pin-retry').events.click();await tick();assert.equal(f.element('prepare').disabled,false);assert.equal(f.element('variant').value,'V2');
  f.state.discoveryId='another-job';f.emit();assert.equal(radio(f).checked,false);assert.equal(f.element('variant').value,'');
 });
-test('protected, invalid and unassociated sources cannot be selected; lost connection disables cards',async()=>{
+test('Play selects a standalone VOD without inventing quality or requiring another click',async()=>{
+ const f=fixture('#valid');await tick();const catalog=catalogFixture(),c=catalog.candidates[1];
+ c.kind='MEDIA';c.variants[0].playlistStatus='VOD_METADATA_VALID';
+ Object.assign(f.state,{phase:'DISCOVERING',catalog,discoveryId:'job',playback:{state:'MATCHED',matches:[{candidateId:'C2',playerId:'F2'}]}});f.emit();
+ f.element('playback-choices').children[0].children[1].events.click();await tick();
+ assert.equal(f.state.catalog.pinnedCandidateId,'C2');
+ assert.equal(f.element('variant').value,'V1');
+ assert.equal(f.element('prepare').disabled,false);
+ f.element('prepare').events.click();await tick();
+ assert.deepEqual(JSON.parse(f.requests.at(-1).options.body),{id:'job',revision:22,candidate:'C2',variant:'V1',audio:'unknown'});
+});
+
+test('protected, invalid and unsupported sources cannot be selected; lost connection disables cards',async()=>{
  const f=fixture('#valid');await tick();const catalog=catalogFixture();catalog.candidates[0].keyTagObserved=true;catalog.candidates[1].kind='MEDIA';
  Object.assign(f.state,{phase:'DISCOVERING',catalog});f.emit();assert.equal(radio(f).disabled,true);assert.equal(radio(f,1).disabled,true);
  catalog.candidates[0].keyTagObserved=false;catalog.candidates[0].metadataUsable=false;catalog.revision++;f.emit();assert.equal(radio(f).disabled,true);

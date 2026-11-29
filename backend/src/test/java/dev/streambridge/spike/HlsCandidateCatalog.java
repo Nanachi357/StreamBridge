@@ -50,6 +50,7 @@ final class HlsCandidateCatalog {
         ObservedHlsManifest manifest;
         String mediaBody;
         boolean keyEverObserved;
+        boolean observedAsChild;
         boolean lastParseValid = true;
         PlaylistStatus playlistStatus = PlaylistStatus.NOT_OBSERVED;
         long lastSeen;
@@ -57,8 +58,8 @@ final class HlsCandidateCatalog {
         SelectionState selectionState;
         Entry(String id) { this.id = id; }
     }
-    // Deliberately excludes display provenance, observed duration and rolling media-segment bodies.
-    private record SelectionState(ObservedHlsManifest manifest, boolean usable, boolean protectedMedia) { }
+    // A standalone selection identifies the observed segment list as well as its URL.
+    private record SelectionState(ObservedHlsManifest manifest, boolean usable, boolean protectedMedia, String standaloneBody) { }
     // Identity is the exact observed URL, NOT its short display hash. URLs never leave via a view.
     private final Map<String, Entry> entries = new LinkedHashMap<>();
     private final Function<String, String> redact;
@@ -114,6 +115,13 @@ final class HlsCandidateCatalog {
         preserveKeyEvidence();
         if (changed) {
             revision++;
+            for (String childUrl : childPlaylists()) {
+                Entry child = entries.get(childUrl);
+                if (child != null && child.manifest.kind() == ObservedHlsManifest.Kind.MEDIA) {
+                    child.observedAsChild = true;
+                    if (child.id.equals(pinnedCandidateId)) pinnedCandidateId = "";
+                }
+            }
             // Bound the retained UI representation as well as the number of raw manifests.
             while (!entries.isEmpty() && UiProtocol.json(versionedSnapshot()).length() > SNAPSHOT_CHARACTERS) evictOldest();
         }
@@ -127,7 +135,7 @@ final class HlsCandidateCatalog {
     void pin(long sourceRevision, String candidateId) {
         if(candidateId.isEmpty()) { pinnedCandidateId="";pinNotice="";revision++;return; }
         var source=sourceAtRevision(sourceRevision,candidateId);
-        if(source.kind()!=ObservedHlsManifest.Kind.MASTER||!source.metadataUsable()||source.keyTagObserved())
+        if(source.variants().isEmpty()||!source.metadataUsable()||source.keyTagObserved())
             throw new IllegalArgumentException("SOURCE_NOT_SELECTABLE");
         pinnedCandidateId=candidateId;pinNotice="";revision++;
     }
@@ -188,11 +196,15 @@ final class HlsCandidateCatalog {
                 .orElseThrow(() -> new IllegalArgumentException("UNKNOWN_CANDIDATE"));
         if (!root.metadataUsable()) throw new IllegalArgumentException("METADATA_UNUSABLE: await a valid refresh");
         if (root.keyTagObserved()) throw new IllegalArgumentException("KEY_OBSERVED: encrypted candidates are not selectable in this spike");
-        if (root.kind() != ObservedHlsManifest.Kind.MASTER) throw new IllegalArgumentException("MASTER_REQUIRED: unassociated media selection not implemented");
         var view = root.variants().stream().filter(v -> v.id().equals(variantId)).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("UNKNOWN_VARIANT"));
         var item = entries.entrySet().stream().filter(e -> e.getValue().id.equals(candidateId)).findFirst().orElseThrow();
         var manifest = item.getValue().manifest;
+        if (manifest.kind() == ObservedHlsManifest.Kind.MEDIA) {
+            if (!"unknown".equals(audioId)) throw new IllegalArgumentException("AUDIO_UNKNOWN");
+            URI playlist = URI.create(item.getKey());
+            return new Choice(revision, candidateId, variantId, audioId, playlist, playlist, null, AudioSource.UNKNOWN, "unknown");
+        }
         var variant = manifest.variants().get(root.variants().indexOf(view));
         URI separate = null;
         AudioSource source = AudioSource.UNKNOWN;
@@ -216,18 +228,25 @@ final class HlsCandidateCatalog {
         catch (IllegalArgumentException rejected) { return false; }
     }
 
-    List<CandidateView> snapshot() {
+    private Set<String> childPlaylists() {
         Set<String> children = new HashSet<>();
         for (Entry entry : entries.values()) {
             entry.manifest.variants().forEach(v -> children.add(v.uri().toString()));
             entry.manifest.audio().stream().filter(a -> a.uri() != null).forEach(a -> children.add(a.uri().toString()));
         }
+        return children;
+    }
+
+    List<CandidateView> snapshot() {
         var result = new ArrayList<CandidateView>();
         entries.forEach((url, entry) -> {
             ObservedHlsManifest manifest = entry.manifest;
             // Arrival order must not turn each child playlist into another independent video.
-            if (manifest.kind() == ObservedHlsManifest.Kind.MEDIA && children.contains(url)) return;
+            if (manifest.kind() == ObservedHlsManifest.Kind.MEDIA && entry.observedAsChild) return;
             var variants = new ArrayList<VariantView>();
+            if (manifest.kind() == ObservedHlsManifest.Kind.MEDIA && entry.playlistStatus == PlaylistStatus.VOD_METADATA_VALID) {
+                variants.add(new VariantView("V1", "unknown", 0, true, List.of(), manifest.durationSeconds(), entry.playlistStatus));
+            }
             for (int v = 0; v < manifest.variants().size(); v++) {
                 var variant = manifest.variants().get(v);
                 var audio = new ArrayList<AudioView>();
@@ -249,7 +268,7 @@ final class HlsCandidateCatalog {
             boolean usable=entry.lastParseValid
                     && manifest.variants().stream().noneMatch(v -> parseRejected(v.uri()))
                     && manifest.audio().stream().noneMatch(a -> a.uri() != null && parseRejected(a.uri()));
-            var selectionState=new SelectionState(manifest,usable,protectedMedia);
+            var selectionState=new SelectionState(manifest,usable,protectedMedia,entry.mediaBody);
             if(!selectionState.equals(entry.selectionState)) { entry.selectionState=selectionState;entry.selectionRevision=++nextSelectionRevision; }
             result.add(new CandidateView(entry.id, redact.apply(url), manifest.kind(), List.copyOf(entry.frames),
                     variants, manifest.segmentCount(), protectedMedia, usable,
@@ -263,27 +282,36 @@ final class HlsCandidateCatalog {
         var result = new ArrayList<String>();
         for (var item : entries.entrySet()) {
             Entry root = item.getValue();
-            if (root.manifest.kind() != ObservedHlsManifest.Kind.MASTER || !root.lastParseValid || root.keyEverObserved
+            if (!root.lastParseValid || root.keyEverObserved
                     || root.players.stream().noneMatch(p -> p.id().equals(player))) continue;
             boolean direct = item.getKey().equals(source);
             boolean matched = direct;
-            boolean buffered = source.startsWith("blob:");
+            if (root.manifest.kind() == ObservedHlsManifest.Kind.MEDIA) {
+                if (root.observedAsChild || root.playlistStatus != PlaylistStatus.VOD_METADATA_VALID) continue;
+                matched = matchesPlayback(URI.create(item.getKey()), root, source, requests, seconds);
+            }
             for (var variant : root.manifest.variants()) {
                 Entry child = entries.get(variant.uri().toString());
                 if (child != null && (!child.lastParseValid || child.keyEverObserved)) continue;
-                var duration = child == null ? null : child.manifest.durationSeconds();
-                if (seconds > 0 && duration != null && Math.abs(seconds-duration.doubleValue()) > Math.max(2,seconds*0.002)) continue;
-                if (variant.uri().toString().equals(source) || buffered && requests.contains(variant.uri().toString())) matched = true;
-                if (buffered && child != null && child.mediaBody != null && !requests.isEmpty()) {
-                    for (String line : child.mediaBody.lines().map(String::strip).filter(s -> !s.isEmpty() && !s.startsWith("#")).toList()) {
-                        try { if (requests.contains(variant.uri().resolve(line).toString())) { matched = true; break; } }
-                        catch (IllegalArgumentException ignored) { /* Advisory metadata only. */ }
-                    }
-                }
+                if (matchesPlayback(variant.uri(), child, source, requests, seconds)) matched = true;
             }
             if (matched) result.add(root.id);
         }
         return List.copyOf(result);
+    }
+
+    private static boolean matchesPlayback(URI playlist, Entry entry, String source, Set<String> requests, double seconds) {
+        var duration = entry == null ? null : entry.manifest.durationSeconds();
+        if (seconds > 0 && duration != null && Math.abs(seconds-duration.doubleValue()) > Math.max(2,seconds*0.002)) return false;
+        if (playlist.toString().equals(source)) return true;
+        if (!source.startsWith("blob:") || requests.isEmpty()) return false;
+        if (requests.contains(playlist.toString())) return true;
+        if (entry == null || entry.mediaBody == null) return false;
+        return entry.mediaBody.lines().map(String::strip).filter(line -> !line.isEmpty() && !line.startsWith("#"))
+                .anyMatch(line -> {
+                    try { return requests.contains(playlist.resolve(line).toString()); }
+                    catch (IllegalArgumentException ignored) { return false; }
+                });
     }
 
     private boolean mediaObserved(URI uri) {
