@@ -350,6 +350,16 @@ test('startup timeout is distinguished from a stalled running discovery',async()
  assert.match(f.element('error').textContent,/45 с/);
 });
 
+test('failed discovery explains disabled sources and allows a fresh search',async()=>{
+ const f=fixture('#valid');await tick();
+ Object.assign(f.state,{phase:'FINISHED',status:'FAILED',error:'DISCOVERY_FAILED',workerAlive:false,catalog:catalogFixture()});f.emit();
+ assert.equal(f.element('discovery-activity').hidden,false);
+ assert.match(f.element('discovery-state').textContent,/Пошук зупинено/);
+ assert.match(f.element('discovery-hint').textContent,/Відкрити браузер/);
+ assert.equal(radio(f).disabled,true);
+ assert.equal(f.element('start').disabled,false);
+});
+
 test('different observed variant durations are shown as a range, not a fabricated single duration',async()=>{
  const f=fixture('#valid');await tick();const catalog=catalogFixture();catalog.candidates[0].variants[1].durationSeconds=1450;
  Object.assign(f.state,{phase:'DISCOVERING',catalog});f.emit();assert.match(treeText(f.element('source-cards').children[0]),/24:04–24:10.*2\/2/);

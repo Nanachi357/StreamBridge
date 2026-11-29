@@ -171,8 +171,9 @@ public final class RealDiscoverySpike {
                 if(request.isNavigationRequest()&&request.frame()==page.mainFrame()) {
                     lifecycle.newDocument(request);catalog.clear();selection=null;playerIds.clear();playback.clear();
                 }
-                activity.requestStarted(request,mediaKind(request.url(),null),System.nanoTime());
-                if (Set.of("media", "xhr", "fetch").contains(request.resourceType()) || mediaKind(request.url(),null) != null)
+                String kind = mediaKind(request.url(), null);
+                activity.requestStarted(request, kind, System.nanoTime());
+                if (Set.of("media", "xhr", "fetch").contains(request.resourceType()) || kind != null)
                     playback.request(playerId(request.frame(), page), request.url(), System.nanoTime()/1_000_000);
             });
             page.onDOMContentLoaded(p -> lifecycle.navigationFinished());
@@ -308,6 +309,10 @@ public final class RealDiscoverySpike {
             else if(browserRef[0]==null)endReason="DISCOVERY_BROWSER_START_FAILED";
             else if(endReason.equals("DISCOVERY_WINDOW_ENDED"))endReason="DISCOVERY_FAILED";
             log("DIAGNOSTIC_ERROR " + failure.getClass().getSimpleName());
+            // Exception messages can contain signed URLs. Record only the first application frame.
+            Arrays.stream(failure.getStackTrace())
+                    .filter(frame -> frame.getClassName().startsWith("dev.streambridge."))
+                    .findFirst().ifPresent(frame -> log("DIAGNOSTIC_LOCATION " + frame));
         } finally {
             printCatalog();
             printSelection();
@@ -592,7 +597,13 @@ public final class RealDiscoverySpike {
     }
 
     static String mediaKind(String url, String type) {
-        String path = URI.create(url).getPath();
+        String path;
+        try {
+            path = URI.create(url).getPath();
+        } catch (IllegalArgumentException invalidUri) {
+            // Chromium can report URLs outside Java URI syntax. Routing still enforces PublicWebPolicy.
+            return null;
+        }
         if (path == null) path = "";
         path = path.toLowerCase(Locale.ROOT);
         type = type == null ? "" : type.toLowerCase(Locale.ROOT);

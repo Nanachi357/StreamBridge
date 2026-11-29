@@ -161,7 +161,14 @@ function discoveryBrowserLabel(){
 function discoveryActivity(){
  discoveryBrowserLabel();
  const starting=state?.phase==='STARTING',active=starting||state?.phase==='DISCOVERING',a=state?.discoveryActivity||{};
- $('discovery-activity').hidden=!active;
+ const searchFailed=state?.phase==='FINISHED'&&state.status==='FAILED'&&state.error?.startsWith('DISCOVERY_');
+ $('discovery-activity').hidden=!active&&!searchFailed;
+ if(searchFailed){
+  $('discovery-state').textContent='Пошук зупинено через помилку.';
+  $('discovery-clock').textContent='';
+  $('discovery-hint').textContent='Джерела цього сеансу більше не можна обрати. Натисни «Відкрити браузер», щоб почати пошук знову.';
+  return;
+ }
  if(!active)return;
  if(!online){
   $('discovery-state').textContent='Зв’язок втрачено — актуальний стан пошуку невідомий.';

@@ -75,6 +75,20 @@ class DiscoveryBrowserTest {
         @Override public void close(){slowResponse.countDown();life.freeze();try{browser.close();}finally{try{pw.close();}finally{network.close();server.stop(0);}}}
     }
 
+    @Test void unusualPlayerQueryDoesNotInterruptSubsequentPlaylistDiscovery() throws Exception {
+        try (var f = new Fixture()) {
+            f.page.evaluate("""
+                    async () => {
+                        await fetch('/watch?event={play}').catch(() => {});
+                        await fetch('/master.m3u8').then(response => response.text());
+                    }
+                    """);
+            f.settle();
+            assertEquals(1, f.catalog.snapshot().size());
+            assertTrue(f.life.reason().isEmpty());
+        }
+    }
+
     @Test void reentrantResponsesNeverResurrectFinishedRequests() throws Exception {
         try(var f=new Fixture()){
             f.page.evaluate("async()=>{for(let i=0;i<8;i++)await fetch('/master.m3u8?'+i).then(r=>r.text());}");f.settle();
