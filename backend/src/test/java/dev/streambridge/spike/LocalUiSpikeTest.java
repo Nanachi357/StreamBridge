@@ -114,6 +114,14 @@ class LocalUiSpikeTest {
         assertEquals(1,((Map<?,?>)snapshot.get("catalog")).get("revision"));
         assertFalse(session.report().containsKey("catalog"));
     }
+    @Test void playbackReachesAuthenticatedUiWithoutPinningOrShareableReportData() throws Exception {
+        launch();await(()->!((Map<?,?>)session.snapshot().get("playback")).isEmpty());
+        var snapshot=UiProtocol.object(get("/api/state",app.key()).body());
+        assertEquals("MATCHED",((Map<?,?>)snapshot.get("playback")).get("state"));
+        assertEquals("",((Map<?,?>)snapshot.get("catalog")).get("pinnedCandidateId"));
+        assertFalse(session.report().containsKey("playback"));
+        assertFalse(UiProtocol.json(session.report()).contains("videoId"));
+    }
     @Test void pinRequiresWorkerAcknowledgementAndSourceRevisionAndCanRelease() throws Exception {
         String id=launch();
         var request=Map.of("id",id,"revision",1,"candidate","C1");

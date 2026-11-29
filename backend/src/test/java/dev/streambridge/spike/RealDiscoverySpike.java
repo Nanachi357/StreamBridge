@@ -35,6 +35,7 @@ public final class RealDiscoverySpike {
     // Browser frame identity, not its URL: two players can load the same address.
     private final Map<Frame, String> playerIds = new IdentityHashMap<>();
     private long nextPlayerId;
+    private final PlaybackObservation playback = new PlaybackObservation();
     private final Map<Integer, List<String>> controlSignatures = new HashMap<>();
     private final Map<Integer, List<String>> nodeSignatures = new HashMap<>();
     private final Map<Integer, Frame> nodeFrames = new HashMap<>();
@@ -145,13 +146,34 @@ public final class RealDiscoverySpike {
             var activity = new DiscoveryActivity(System.nanoTime(), observeMs);
             var lifecycle = new DiscoveryPageLifecycle(page, activity);
             lifecycleRef[0] = lifecycle;
+            context.exposeBinding("__streambridgePlayback", (source, values) -> {
+                if (source.page() != page || !page.frames().contains(source.frame()) || values.length != 1
+                        || !(values[0] instanceof List<?> list) || list.size() > 16) return null;
+                var samples = new ArrayList<PlaybackObservation.Video>();
+                for (Object value : list) {
+                    if (!(value instanceof Map<?, ?> data)) continue;
+                    try {
+                        samples.add(new PlaybackObservation.Video((String)data.get("id"), (String)data.get("source"),
+                                ((Number)data.get("time")).doubleValue(), ((Number)data.get("duration")).doubleValue(),
+                                ((Number)data.get("width")).intValue(), ((Number)data.get("height")).intValue(),
+                                !Boolean.FALSE.equals(data.get("paused"))));
+                    } catch (RuntimeException invalid) { /* Untrusted page evidence is never authorization. */ }
+                }
+                playback.sample(playerId(source.frame(), page), samples, System.nanoTime()/1_000_000);
+                return null;
+            });
+            context.addInitScript(PlaybackObservation.SCRIPT);
+            page.onFrameNavigated(frame -> { String id = playerIds.remove(frame); if (id != null) playback.forget(id); });
+            page.onFrameDetached(frame -> { String id = playerIds.remove(frame); if (id != null) playback.forget(id); });
             try {
             context.onRequest(request -> {
                 if(!lifecycle.owns(request))return;
                 if(request.isNavigationRequest()&&request.frame()==page.mainFrame()) {
-                    lifecycle.newDocument(request);catalog.clear();selection=null;playerIds.clear();
+                    lifecycle.newDocument(request);catalog.clear();selection=null;playerIds.clear();playback.clear();
                 }
                 activity.requestStarted(request,mediaKind(request.url(),null),System.nanoTime());
+                if (Set.of("media", "xhr", "fetch").contains(request.resourceType()) || mediaKind(request.url(),null) != null)
+                    playback.request(playerId(request.frame(), page), request.url(), System.nanoTime()/1_000_000);
             });
             page.onDOMContentLoaded(p -> lifecycle.navigationFinished());
             context.route("**/*", route -> {
@@ -204,9 +226,7 @@ public final class RealDiscoverySpike {
                         try {
                             Frame ownerFrame = response.frame();
                             frame = ownerFrame.url();
-                            playerIds.keySet().removeIf(f -> !page.frames().contains(f));
-                            if (!playerIds.containsKey(ownerFrame) && playerIds.size() >= 128) playerIds.remove(playerIds.keySet().iterator().next());
-                            playerId = playerIds.computeIfAbsent(ownerFrame, f -> "F" + (++nextPlayerId));
+                            playerId = playerId(ownerFrame, page);
                         }
                         catch (PlaywrightException unavailable) { frame = "unknown:frame"; }
                         String id = catalog.observe(response.url(), frame, playerId, new String(body, StandardCharsets.UTF_8));
@@ -243,6 +263,8 @@ public final class RealDiscoverySpike {
             boolean stopped = false;
             long lastRevision = -1;
             long nextActivity = 0;
+            long nextPlayback = 0;
+            PlaybackObservation.View lastPlayback = null;
             long nextHealthCheck=System.nanoTime()+5_000_000_000L;
             while (!page.isClosed() && lifecycle.reason().isEmpty() && !activity.expired(System.nanoTime()) && !stopped) {
                 deadlineGuard.pulse();activity.expire(System.nanoTime());
@@ -256,6 +278,11 @@ public final class RealDiscoverySpike {
                     if (!networkOnly) execute(page, command.strip());
                 }
                 if (stopped) break;
+                if (System.nanoTime() >= nextPlayback) {
+                    var view = playback.snapshot(catalog, System.nanoTime()/1_000_000);
+                    if (!view.equals(lastPlayback)) { event("playback", view); lastPlayback = view; }
+                    nextPlayback = System.nanoTime()+1_000_000_000L;
+                }
                 if(System.nanoTime()>=nextHealthCheck) {
                     lifecycle.checkResponsive();nextHealthCheck=System.nanoTime()+5_000_000_000L;
                     if(!lifecycle.reason().isEmpty())break;
@@ -473,6 +500,14 @@ public final class RealDiscoverySpike {
                         + " audio=" + (variant.audio().isEmpty() ? HlsCandidateCatalog.AudioSource.UNKNOWN : variant.audio()));
             }
         }
+    }
+
+    private String playerId(Frame frame, Page page) {
+        playerIds.keySet().removeIf(f -> { if (page.frames().contains(f)) return false; playback.forget(playerIds.get(f)); return true; });
+        if (!playerIds.containsKey(frame) && playerIds.size() >= 128) {
+            Frame oldest = playerIds.keySet().iterator().next(); playback.forget(playerIds.remove(oldest));
+        }
+        return playerIds.computeIfAbsent(frame, f -> "F" + (++nextPlayerId));
     }
 
     record SelectionRequest(long revision, String candidate, String variant, String audio) { }

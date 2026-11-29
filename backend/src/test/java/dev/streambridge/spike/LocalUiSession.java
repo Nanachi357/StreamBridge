@@ -29,6 +29,7 @@ final class LocalUiSession implements AutoCloseable {
     private long previewRevision;
     private Object catalog = Map.of("revision", 0, "candidates", List.of());
     private Object discoveryActivity = Map.of();
+    private Object playback = Map.of();
     private DiscoveryBrowser discoveryBrowser;
     private String pinRequest="",pinReply="",pinError="";
     private Map<String, Object> review = Map.of(), progress = Map.of();
@@ -75,6 +76,7 @@ final class LocalUiSession implements AutoCloseable {
         result.put("status", status); result.put("phase", phase); result.put("error", error);
         result.put("catalog", catalog); result.put("review", review); result.put("progress", progress);
         result.put("discoveryActivity", discoveryActivity);
+        result.put("playback", playback);
         result.put("discoveryBrowser", discoveryBrowser == null ? "" : discoveryBrowser.argument());
         result.put("cleanupUncertain", cleanupUncertain); result.put("workerAlive", process != null && process.isAlive());
         result.put("fileReady", status.equals("SUCCEEDED") && published != null);
@@ -106,6 +108,7 @@ final class LocalUiSession implements AutoCloseable {
         error = ""; terminal = ""; review = Map.of(); progress = Map.of(); mediaSummary = Map.of();
         catalog = Map.of("revision", 0, "candidates", List.of());
         discoveryActivity = Map.of();
+        playback = Map.of();
         cancelling = false; cleanupUncertain = false; cleanupConfirmed = false;
         discoveryId = UUID.randomUUID().toString(); downloadId = "";
         discoveryBrowser = browser;
@@ -294,6 +297,7 @@ final class LocalUiSession implements AutoCloseable {
         switch (type) {
             case "catalog" -> catalog = data;
             case "discoveryActivity" -> discoveryActivity = data;
+            case "playback" -> playback = data;
             case "pinResult" -> {
                 var reply=(Map<?,?>)data;
                 if(pinRequest.equals(reply.get("token"))) {

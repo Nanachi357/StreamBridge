@@ -14,6 +14,7 @@ public final class LocalUiWorkerFixture {
                 "variants", List.of(Map.of("id", "V1", "resolution", "640x360", "bandwidth", 8000,
                         "durationSeconds", 12, "audio", List.of()))))));
         UiProtocol.emit("catalog",catalog);
+        UiProtocol.emit("playback",new PlaybackObservation.View("MATCHED",List.of(new PlaybackObservation.Match("C1","F1","v1",12,640,360))));
         String token = UUID.randomUUID().toString();
         UiProtocol.emit("discoveryActivity", new DiscoveryActivity.Snapshot(DiscoveryActivity.State.WAITING_FOR_ACTION, 150, 10, 0, 1, false,0,0,0,0));
         if(args.length>1&&args[1].endsWith("/closed-page")) {

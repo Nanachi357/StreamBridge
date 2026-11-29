@@ -258,6 +258,34 @@ final class HlsCandidateCatalog {
         return List.copyOf(result);
     }
 
+    // URLs remain inside the worker. Match exact observed resources, never CDN host/name similarity.
+    List<String> playbackSources(String player, String source, Set<String> requests, double seconds) {
+        var result = new ArrayList<String>();
+        for (var item : entries.entrySet()) {
+            Entry root = item.getValue();
+            if (root.manifest.kind() != ObservedHlsManifest.Kind.MASTER || !root.lastParseValid || root.keyEverObserved
+                    || root.players.stream().noneMatch(p -> p.id().equals(player))) continue;
+            boolean direct = item.getKey().equals(source);
+            boolean matched = direct;
+            boolean buffered = source.startsWith("blob:");
+            for (var variant : root.manifest.variants()) {
+                Entry child = entries.get(variant.uri().toString());
+                if (child != null && (!child.lastParseValid || child.keyEverObserved)) continue;
+                var duration = child == null ? null : child.manifest.durationSeconds();
+                if (seconds > 0 && duration != null && Math.abs(seconds-duration.doubleValue()) > Math.max(2,seconds*0.002)) continue;
+                if (variant.uri().toString().equals(source) || buffered && requests.contains(variant.uri().toString())) matched = true;
+                if (buffered && child != null && child.mediaBody != null && !requests.isEmpty()) {
+                    for (String line : child.mediaBody.lines().map(String::strip).filter(s -> !s.isEmpty() && !s.startsWith("#")).toList()) {
+                        try { if (requests.contains(variant.uri().resolve(line).toString())) { matched = true; break; } }
+                        catch (IllegalArgumentException ignored) { /* Advisory metadata only. */ }
+                    }
+                }
+            }
+            if (matched) result.add(root.id);
+        }
+        return List.copyOf(result);
+    }
+
     private boolean mediaObserved(URI uri) {
         Entry entry = entries.get(uri.toString());
         return entry != null && entry.manifest.kind() == ObservedHlsManifest.Kind.MEDIA;
