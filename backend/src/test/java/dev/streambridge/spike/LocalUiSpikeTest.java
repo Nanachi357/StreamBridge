@@ -49,6 +49,7 @@ class LocalUiSpikeTest {
         return (String)session.snapshot().get("discoveryId");
     }
     @Test void startUsesRequestBrowserAndRejectsUnsupportedClientsWithoutLaunching() throws Exception {
+        assertEquals("", session.snapshot().get("discoveryBrowser"));
         for (String agent : new String[]{"Mozilla/5.0 Firefox/150.0", "curl/8.0"}) {
             var request = HttpRequest.newBuilder(URI.create(app.origin()+"/api/start"))
                     .header("Content-Type","application/json").header("Origin",app.origin())
@@ -57,6 +58,7 @@ class LocalUiSpikeTest {
             var response=client.send(request,HttpResponse.BodyHandlers.ofString());
             assertEquals(400,response.statusCode()); assertTrue(response.body().contains("UNSUPPORTED_BROWSER"));
             assertNull(launchedBrowser); assertEquals("IDLE",session.snapshot().get("status"));
+            assertEquals("", session.snapshot().get("discoveryBrowser"));
         }
         var request=HttpRequest.newBuilder(URI.create(app.origin()+"/api/start"))
                 .header("Content-Type","application/json").header("Origin",app.origin())
@@ -64,11 +66,38 @@ class LocalUiSpikeTest {
                 .POST(HttpRequest.BodyPublishers.ofString("{\"url\":\"https://example.org\"}")).build();
         assertEquals(200,client.send(request,HttpResponse.BodyHandlers.ofString()).statusCode());
         assertEquals(DiscoveryBrowser.CHROME,launchedBrowser);
+        assertEquals("chrome",UiProtocol.object(get("/api/state",app.key()).body()).get("discoveryBrowser"));
         assertEquals(409,post("/api/start",Map.of("url","https://example.org/other")).statusCode());
         assertEquals(DiscoveryBrowser.CHROME,launchedBrowser); // Another Edge tab cannot switch an active worker.
+        assertEquals("chrome",session.snapshot().get("discoveryBrowser"));
+        String id=(String)session.snapshot().get("discoveryId");
+        assertEquals(200,post("/api/cancel",Map.of("id",id)).statusCode());
+        await(()->session.snapshot().get("status").equals("CANCELLED") && Boolean.FALSE.equals(session.snapshot().get("workerAlive")));
+        assertEquals("chrome",session.snapshot().get("discoveryBrowser")); // Keep the completed operation's provenance.
+        launch();
+        assertEquals("edge",UiProtocol.object(get("/api/state",app.key()).body()).get("discoveryBrowser"));
     }
     @Test void edgeRequestChoosesEdgeDespiteChromeToken() throws Exception {
         launch(); assertEquals(DiscoveryBrowser.EDGE,launchedBrowser);
+        assertEquals("edge",UiProtocol.object(get("/api/state",app.key()).body()).get("discoveryBrowser"));
+    }
+    @Test void browserIdentityExistsDuringStartupAndSurvivesLaunchFailure() throws Exception {
+        var seen=new ArrayList<Object>();
+        LocalUiSession[] holder=new LocalUiSession[1];
+        try(var failing=new LocalUiSession(root.resolve("failed"),(url,dir,browser)->{
+            seen.add(holder[0].snapshot().get("discoveryBrowser"));
+            assertEquals("STARTING",holder[0].snapshot().get("phase"));
+            throw new java.io.IOException("fixture launch failure");
+        })){
+            holder[0]=failing;
+            assertThrows(IllegalArgumentException.class,()->failing.start("file:///invalid",DiscoveryBrowser.CHROME));
+            assertEquals("",failing.snapshot().get("discoveryBrowser"));
+            assertThrows(java.io.IOException.class,()->failing.start("https://example.org",DiscoveryBrowser.CHROME));
+            assertEquals(List.of("chrome"),seen);
+            assertEquals("chrome",failing.snapshot().get("discoveryBrowser"));
+            assertEquals("FAILED",failing.snapshot().get("status"));
+            assertEquals("FINISHED",failing.snapshot().get("phase"));
+        }
     }
     @Test void noCredentialsOrForeignOriginsCannotReadOrControlUi() throws Exception {
         assertEquals(403,get("/api/state","").statusCode());

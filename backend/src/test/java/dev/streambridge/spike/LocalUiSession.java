@@ -29,6 +29,7 @@ final class LocalUiSession implements AutoCloseable {
     private long previewRevision;
     private Object catalog = Map.of("revision", 0, "candidates", List.of());
     private Object discoveryActivity = Map.of();
+    private DiscoveryBrowser discoveryBrowser;
     private String pinRequest="",pinReply="",pinError="";
     private Map<String, Object> review = Map.of(), progress = Map.of();
     private Map<String, Object> mediaSummary = Map.of();
@@ -74,6 +75,7 @@ final class LocalUiSession implements AutoCloseable {
         result.put("status", status); result.put("phase", phase); result.put("error", error);
         result.put("catalog", catalog); result.put("review", review); result.put("progress", progress);
         result.put("discoveryActivity", discoveryActivity);
+        result.put("discoveryBrowser", discoveryBrowser == null ? "" : discoveryBrowser.argument());
         result.put("cleanupUncertain", cleanupUncertain); result.put("workerAlive", process != null && process.isAlive());
         result.put("fileReady", status.equals("SUCCEEDED") && published != null);
         result.put("outputPath", status.equals("SUCCEEDED") && published != null ? published.toString() : "");
@@ -106,6 +108,7 @@ final class LocalUiSession implements AutoCloseable {
         discoveryActivity = Map.of();
         cancelling = false; cleanupUncertain = false; cleanupConfirmed = false;
         discoveryId = UUID.randomUUID().toString(); downloadId = "";
+        discoveryBrowser = browser;
         status = "RUNNING"; phase = "STARTING"; changed();
         try {
             process = launcher.launch(url, runDirectory, browser);

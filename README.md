@@ -16,6 +16,10 @@ paywalls, CAPTCHA and access-control bypasses are outside the project scope.
 - Discovery opens the same browser as the UI (Google Chrome or Microsoft Edge on Windows),
   in a separate window with an isolated temporary profile. Start the intended video
   or switch players/episodes there to generate media requests.
+  The UI names the browser selected for the current operation and distinguishes
+  startup, page loading, playlist processing and waiting for player actions.
+  Waiting hints differ for empty and populated source lists; disconnected UI
+  state is explicitly marked as stale.
 - Source cards show requesting frames, declared qualities, associated audio and
   observed duration. Sources are not automatically classified as content or ads.
   Each card explains missing playlist data, metadata readiness or incompatibility.

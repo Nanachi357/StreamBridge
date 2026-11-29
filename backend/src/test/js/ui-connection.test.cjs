@@ -279,3 +279,61 @@ test('search activity distinguishes pending, waiting, retention, disconnect and 
  f.streams.at(-1).onerror();assert.match(f.element('discovery-state').textContent,/стан пошуку невідомий/);assert.equal(f.element('discovery-clock').textContent,'');
  f.state.phase='FINISHED';f.emit();assert.equal(f.element('discovery-activity').hidden,true);
 });
+
+test('search hints distinguish startup, navigation, pending, empty waiting and existing sources',async()=>{
+ const f=fixture('#valid');await tick();Object.assign(f.state,{phase:'STARTING',discoveryId:'job',discoveryBrowser:'chrome'});f.emit();
+ assert.equal(f.element('discovery-activity').hidden,false);assert.match(f.element('discovery-state').textContent,/Готуємо браузер/);
+ assert.match(f.element('discovery-hint').textContent,/Дочекайся окремого вікна/);
+ Object.assign(f.state,{phase:'DISCOVERING',discoveryActivity:{state:'LOADING_PAGE',remainingSeconds:-1}});f.emit();
+ assert.match(f.element('discovery-hint').textContent,/Дочекайся відкриття сторінки/);
+ assert.match(f.element('discovery-hint').textContent,/прокрути.*плеєр.*серію.*Play/);
+ f.state.discoveryActivity={state:'READING_PLAYLIST',pendingPlaylists:2,remainingSeconds:-1};f.emit();
+ assert.match(f.element('discovery-state').textContent,/плейлисти: 2/);
+ assert.match(f.element('discovery-hint').textContent,/Дочекайся відповідей/);
+ f.state.discoveryActivity.state='WAITING_FOR_ACTION';f.emit();
+ assert.match(f.element('discovery-hint').textContent,/Джерел ще немає/);
+ assert.match(f.element('discovery-hint').textContent,/змінити якість або плеєр/);
+ assert.match(f.element('discovery-hint').textContent,/Саме очікування не гарантує/);
+ f.state.catalog=catalogFixture();f.emit();
+ assert.match(f.element('discovery-hint').textContent,/Переглянь стани карток/);
+ assert.doesNotMatch(f.element('discovery-hint').textContent,/Джерел ще немає/);
+ assert.match(f.element('discovery-hint').textContent,/не перебирає всі варіанти автоматично/);
+ for(const phase of ['PREFLIGHT','AWAITING_CONFIRMATION','FETCHING','FINISHED']){
+  f.state.phase=phase;f.emit();assert.equal(f.element('discovery-activity').hidden,true);
+ }
+});
+
+test('disconnect hides stale search advice and reconnect restores current state without resetting selection',async()=>{
+ const f=fixture('#valid');await tick();Object.assign(f.state,{phase:'DISCOVERING',discoveryId:'job',discoveryBrowser:'edge',catalog:catalogFixture(),discoveryActivity:{state:'WAITING_FOR_ACTION',remainingSeconds:-1,timedOutRequests:2}});f.emit();
+ radio(f).checked=true;radio(f).events.change();await tick();f.element('variant').value='V2';f.element('variant').events.change();
+ f.streams.at(-1).onerror();
+ assert.match(f.element('discovery-hint').textContent,/Попередній список джерел може бути застарілим/);
+ assert.doesNotMatch(f.element('discovery-hint').textContent,/можна обирати|таймаутом: 2/);
+ assert.equal(f.element('discovery-clock').textContent,'');
+ assert.match(f.element('discovery-browser').textContent,/Останній відомий.*Microsoft Edge/);
+ f.emit();assert.match(f.element('discovery-hint').textContent,/Переглянь стани карток/);
+ assert.equal(f.element('variant').value,'V2');assert.equal(radio(f).checked,true);
+ assert.match(f.element('discovery-browser').textContent,/Браузер цієї операції: Microsoft Edge/);
+});
+
+test('browser label uses operation identity rather than guessing and handles new or failed operations',async()=>{
+ const f=fixture('#valid');await tick();f.emit();assert.match(f.element('discovery-browser').textContent,/буде визначено під час запуску/);
+ Object.assign(f.state,{phase:'STARTING',discoveryId:'one',discoveryBrowser:'chrome'});f.emit();
+ assert.match(f.element('discovery-browser').textContent,/Google Chrome/);
+ assert.match(f.element('discovery-browser').textContent,/не перемикає поточний пошук/);
+ Object.assign(f.state,{phase:'FINISHED',status:'FAILED'});f.emit();
+ assert.match(f.element('discovery-browser').textContent,/Google Chrome/);assert.equal(f.element('discovery-activity').hidden,true);
+ Object.assign(f.state,{phase:'STARTING',discoveryId:'two',discoveryBrowser:'edge'});f.emit();
+ assert.match(f.element('discovery-browser').textContent,/Microsoft Edge/);assert.doesNotMatch(f.element('discovery-browser').textContent,/Google Chrome/);
+ for(const unknown of ['',null,'__proto__','<img src=x>']){
+  f.state.discoveryBrowser=unknown;f.emit();assert.match(f.element('discovery-browser').textContent,/ще не повідомлений/);
+  assert.doesNotMatch(f.element('discovery-browser').textContent,/Google Chrome|Microsoft Edge|<img|object Object/);
+ }
+});
+
+test('missing search activity is unknown rather than assumed idle',async()=>{
+ const f=fixture('#valid');await tick();Object.assign(f.state,{phase:'DISCOVERING',discoveryId:'job',discoveryActivity:{}});f.emit();
+ assert.match(f.element('discovery-state').textContent,/Очікуємо стан/);
+ assert.match(f.element('discovery-hint').textContent,/невідомо, чи є запити/);
+ assert.doesNotMatch(f.element('discovery-hint').textContent,/Джерел ще немає/);
+});

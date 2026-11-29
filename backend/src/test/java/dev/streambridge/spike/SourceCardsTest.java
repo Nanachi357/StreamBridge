@@ -43,8 +43,12 @@ class SourceCardsTest {
             });
             page.navigate(app.launchUrl());
             page.waitForFunction("() => !document.querySelector('#start').disabled");
-            var snapshot = Map.of("version", 100, "phase", "DISCOVERING", "status", "RUNNING", "catalog", catalog.versionedSnapshot());
+            var snapshot = Map.of("version", 100, "phase", "DISCOVERING", "status", "RUNNING", "catalog", catalog.versionedSnapshot(),
+                    "discoveryBrowser", "edge", "discoveryActivity", Map.of("state", "WAITING_FOR_ACTION", "remainingSeconds", -1));
             page.evaluate("json => display(JSON.parse(json))", UiProtocol.json(snapshot));
+            assertTrue(page.locator("#discovery-browser").innerText().contains("Microsoft Edge"));
+            assertTrue(page.locator("#discovery-state").innerText().contains("Очікуємо нових дій"));
+            assertTrue(page.locator("#discovery-hint").innerText().contains("Переглянь стани карток"));
             assertEquals(2, page.locator(".source-card").count());
             String first = page.locator(".source-card").nth(0).innerText();
             assertTrue(first.contains("Бракує даних")); // Separate audio has not been observed.

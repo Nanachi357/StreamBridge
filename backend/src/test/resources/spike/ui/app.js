@@ -104,14 +104,35 @@ function controls(){
  $('choose-folder').disabled=!online||sending||!!state?.choosingFolder||(state?.status==='RUNNING'&&state?.phase!=='AWAITING_CONFIRMATION');previewControls();
 }
 function clearPreview(){const video=$('preview-video');if(video.getAttribute('src')){video.pause();video.removeAttribute('src');video.load();}video.hidden=true;$('preview-metadata').textContent='';}
+function discoveryBrowserLabel(){
+ const browser=state?.discoveryBrowser==='chrome'?'Google Chrome':state?.discoveryBrowser==='edge'?'Microsoft Edge':'';
+ $('discovery-browser').textContent=browser?`${online?'Браузер цієї операції':'Останній відомий браузер операції'}: ${browser}. Окремий ізольований профіль; відкриття UI в іншому браузері не перемикає поточний пошук.`:state?.discoveryId?'Браузер цієї операції ще не повідомлений.':'Браузер пошуку буде визначено під час запуску: відкрий цей інтерфейс у Google Chrome або Microsoft Edge.';
+}
 function discoveryActivity(){
- const active=state?.phase==='DISCOVERING',a=state?.discoveryActivity||{};
+ discoveryBrowserLabel();
+ const starting=state?.phase==='STARTING',active=starting||state?.phase==='DISCOVERING',a=state?.discoveryActivity||{};
  $('discovery-activity').hidden=!active;
  if(!active)return;
+ if(!online){
+  $('discovery-state').textContent='Зв’язок втрачено — актуальний стан пошуку невідомий.';
+  $('discovery-clock').textContent='';
+  $('discovery-hint').textContent='Перевір, чи працює StreamBridge, і дочекайся перепідключення або натисни «Підключитися повторно». Попередній список джерел може бути застарілим.';
+  return;
+ }
+ if(starting){
+  $('discovery-state').textContent='Готуємо браузер пошуку…';$('discovery-clock').textContent='';
+  $('discovery-hint').textContent='Дочекайся окремого вікна зі сторінкою. Після її відкриття запусти потрібний плеєр. Повторно натискати «Відкрити браузер» не потрібно; операцію можна скасувати.';
+  return;
+ }
  const labels={LOADING_PAGE:'Завантажуємо сторінку…',READING_PLAYLIST:`Отримуємо плейлисти: ${a.pendingPlaylists||0}. Очікування — до 15 с на запит.`,WAITING_FOR_ACTION:'Зараз немає плейлистів в обробці. Очікуємо нових дій у плеєрі.'};
  $('discovery-state').textContent=!online?'Зв’язок втрачено — актуальний стан пошуку невідомий.':labels[a.state]||'Очікуємо стан пошуку…';
  $('discovery-clock').textContent=online&&Number.isFinite(a.remainingSeconds)?`${a.remainingSeconds<0?'Без обмеження часу — обери потік і натисни «Перевірити вибір» або скасуй пошук.':`Сеанс автоматично закриється через ${a.remainingSeconds} с — чекати його завершення не потрібно.`}${a.lastChangeAgoSeconds>=0?` Останнє оновлення джерел: ${a.lastChangeAgoSeconds} с тому.`:' Джерела ще не оновлювались.'}`:'';
- $('discovery-hint').textContent=a.state==='WAITING_FOR_ACTION'?'Можна обирати вже знайдене. Для інших джерел запусти або зміни плеєр, серію чи якість. Нові запити можуть з’явитися й пізніше; це не означає, що знайдено все.':a.state==='READING_PLAYLIST'?'Список ще може оновитися після отримання відповідей. Завислі запити не блокуватимуть очікування безстроково.':'Запусти потрібне відео в окремому браузері. Пошук не перебирає всі серії та якості автоматично.';
+ const hints={
+  LOADING_PAGE:'Дочекайся відкриття сторінки у вікні пошуку. Потім прокрути до потрібного відео, вибери плеєр і серію та натисни Play.',
+  READING_PLAYLIST:'Дочекайся відповідей на поточні запити: картки ще можуть оновитися. Уже доступне джерело можна обирати зараз. Завислі запити мають окремий таймаут.',
+  WAITING_FOR_ACTION:(choices.length?'Переглянь стани карток: можна обирати вже знайдене доступне джерело. Для інших джерел зміни плеєр, серію чи якість і запусти відео.':'Джерел ще немає. У вікні пошуку прокрути до відео, вибери плеєр і серію, натисни Play. Якщо відео вже грає — спробуй змінити якість або плеєр. Саме очікування не гарантує появи джерел.')+' Пошук бачить запити, які робить сайт, і не перебирає всі варіанти автоматично. Нові запити можуть з’явитися й пізніше; це не означає, що знайдено все.'
+ };
+ $('discovery-hint').textContent=hints[a.state]||'Стан пошуку ще не отримано. Дочекайся оновлення; наразі невідомо, чи є запити в обробці.';
  if(a.timedOutRequests)$('discovery-hint').textContent+=` Плейлистів із таймаутом: ${a.timedOutRequests}. Їхні запізнілі відповіді не додаються; повтори дію в плеєрі для нового запиту.`;
  if(a.failedRequests)$('discovery-hint').textContent+=` Невдалих мережевих запитів: ${a.failedRequests} (не обов’язково запитів відео).`;
  if(a.closedExtraTabs)$('discovery-hint').textContent+=` Додаткових вкладок закрито: ${a.closedExtraTabs}. У цьому вікні підтримується одна вкладка пошуку.`;
