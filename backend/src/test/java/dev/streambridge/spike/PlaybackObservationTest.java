@@ -94,6 +94,44 @@ class PlaybackObservationTest {
         observation.sample("F1",List.of(video("v1",1,120,false)),21000);
         assertEquals("UNMATCHED",observation.snapshot(catalog,21000).state());
     }
+    @Test void pauseKeepsOnlyTheObservedMatchAndPlayerChangeRequiresFreshEvidence() {
+        String first=source("one","F1",120), second=source("two","F1",120);
+        play("F1",120);
+        observation.request("F1","https://media.example/one/video.m3u8",1000);
+        var matched=observation.snapshot(catalog,1000);
+        assertEquals(first,matched.matches().getFirst().candidateId());
+        observation.sample("F1",List.of(video("v1",1,120,true)),2000);
+        observation.playerChanged("F2","");observation.playerChanged("F1","v2");
+        var paused=observation.snapshot(catalog,200_000);
+        assertEquals("PAUSED",paused.state());assertEquals(matched.matches(),paused.matches());
+        assertEquals(catalog.snapshot().getFirst().selectionRevision(),paused.pausedSelectionRevision());
+        observation.playerChanged("F1","");
+        var searching = new PlaybackObservation.View("SEARCHING",List.of());
+        assertEquals(searching,observation.snapshot(catalog,201_000));
+        // The player reuses its video, blob URL and duration. Only the new requests identify episode two.
+        observation.sample("F1",List.of(video("v1",0,120,false)),201_000);
+        observation.sample("F1",List.of(video("v1",1,120,false)),202_000);
+        assertEquals(searching,observation.snapshot(catalog,202_000));
+        observation.request("F1","https://media.example/two/part.ts?secret",202_000);
+        assertEquals(second,observation.snapshot(catalog,202_000).matches().getFirst().candidateId());
+        observation.forget("F1");assertEquals(searching,observation.snapshot(catalog,203_000));
+        observation.clear();assertEquals("WAITING",observation.snapshot(catalog,203_000).state());
+    }
+    @Test void pausedSnapshotIsDroppedWhenPlaylistChangesOrVideoIsReplaced() {
+        String url="https://media.example/solo.m3u8";
+        String body="#EXTM3U\n#EXT-X-TARGETDURATION:120\n#EXTINF:120,\na.ts\n#EXT-X-ENDLIST";
+        catalog.observe(url,"https://page.example","F1",body);
+        play("F1",120);observation.request("F1",url,900);
+        assertEquals("MATCHED",observation.snapshot(catalog,1000).state());
+        observation.sample("F1",List.of(video("v1",1,120,true)),2000);
+        assertEquals("PAUSED",observation.snapshot(catalog,2000).state());
+        catalog.observe(url,"https://page.example","F1",body.replace("a.ts","b.ts"));
+        assertEquals(new PlaybackObservation.View("SEARCHING",List.of()),observation.snapshot(catalog,3000));
+        play("F1",120);observation.request("F1",url,900);
+        assertEquals("MATCHED",observation.snapshot(catalog,1000).state());
+        observation.sample("F1",List.of(video("v2",0,120,true)),2000);
+        assertEquals(new PlaybackObservation.View("SEARCHING",List.of()),observation.snapshot(catalog,2000));
+    }
     @Test void directPlaylistSourceCanMatchWithoutRecentRequestButDASHCannot() {
         String id=source("film","F1",120);
         for(int i=0;i<2;i++)observation.sample("F1",List.of(new PlaybackObservation.Video("v1","https://media.example/film/video.m3u8",i,120,1280,720,false)),i*1000);
@@ -125,7 +163,7 @@ class PlaybackObservationTest {
         observation.request("F1","https://media.example/film/video.m3u8",900);
         assertEquals("MATCHED",observation.snapshot(catalog,1000).state());
         assertThrows(IllegalArgumentException.class,()->catalog.observe("https://media.example/film/video.m3u8","https://page.example","F1","invalid"));
-        assertEquals("UNMATCHED",observation.snapshot(catalog,1000).state());
-        catalog.clear();assertEquals("UNMATCHED",observation.snapshot(catalog,1000).state());
+        assertEquals(new PlaybackObservation.View("SEARCHING",List.of()),observation.snapshot(catalog,1000));
+        catalog.clear();assertEquals(new PlaybackObservation.View("SEARCHING",List.of()),observation.snapshot(catalog,1000));
     }
 }

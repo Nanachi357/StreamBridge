@@ -218,6 +218,22 @@ test('unsupported playing video is explained without claiming a downloadable sou
  assert.equal(f.element('playback-choices').children.length,0);assert.equal(f.element('prepare').disabled,true);
 });
 
+test('paused suggestion remains selectable and episode search removes only the suggestion',async()=>{
+ const f=fixture('#valid');await tick();
+ const catalog=catalogFixture(),revision=catalog.candidates[0].selectionRevision;
+ Object.assign(f.state,{phase:'DISCOVERING',catalog,playback:{state:'PAUSED',pausedSelectionRevision:revision,matches:[{candidateId:'C1',playerId:'F1',width:1280,height:720}]}});f.emit();
+ const rows=f.element('playback-choices');
+ assert.match(f.element('playback-status').textContent,/на паузі/);
+ assert.doesNotMatch(treeText(rows),/відтворюється/);
+ const button=rows.children[0].children[1];assert.equal(button.textContent,'Обрати це відео');assert.equal(button.disabled,false);
+ button.events.click();await tick();assert.equal(f.state.catalog.pinnedCandidateId,'C1');
+ f.state.playback.pausedSelectionRevision=revision-1;f.emit();
+ assert.equal(rows.children.length,0);
+ f.state.playback={state:'SEARCHING',matches:[]};f.emit();
+ assert.match(f.element('playback-status').textContent,/Шукаємо джерело для нового відео/);
+ assert.equal(rows.children.length,0);assert.equal(f.state.catalog.pinnedCandidateId,'C1');
+});
+
 test('source readiness requires supported video and compatible audio, never duration alone',async()=>{
  const f=fixture('#valid');await tick();const catalog=catalogFixture();
  Object.assign(f.state,{phase:'DISCOVERING',catalog});f.emit();

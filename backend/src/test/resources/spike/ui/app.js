@@ -79,17 +79,19 @@ function selectSource(c){selectedCandidateId=c.id;selectedRevision=c.selectionRe
 function playbackSuggestion(){
  const panel=$('playback-panel');panel.hidden=state?.phase!=='DISCOVERING';
  if(panel.hidden){playbackRenderKey='';return;}
- const p=state?.playback||{},matches=(p.matches||[]).filter(m=>choices.some(c=>c.id===m.candidateId));
+ const p=state?.playback||{},matches=(p.matches||[]).filter(m=>choices.some(c=>c.id===m.candidateId
+  &&(p.state!=='PAUSED'||p.pausedSelectionRevision===c.selectionRevision)));
  const renderKey=JSON.stringify([online,sending,selectedCandidateId,p,choices.map(c=>[c.id,c.selectionRevision,!!sourceAvailability(c).blocked])]);
  if(renderKey===playbackRenderKey)return;playbackRenderKey=renderKey;
  $('playback-choices').replaceChildren();
- const titles={WAITING:'Натисни Play у потрібному плеєрі',UNMATCHED:'Відео відтворюється, але відповідне джерело ще не визначено',MATCHED:'Ймовірно, це відео, яке ти відтворюєш',AMBIGUOUS:'Є кілька можливих відповідностей відтворенню'};
- $('playback-status').textContent=online?(titles[p.state]||titles.WAITING):'Зв’язок втрачено — дані про відтворення можуть бути застарілими';
+ const titles={WAITING:'Натисни Play у потрібному плеєрі',SEARCHING:'Шукаємо джерело для нового відео',PAUSED:'Останнє розпізнане відео · на паузі',UNMATCHED:'Відео відтворюється, але відповідне джерело ще не визначено',MATCHED:'Ймовірно, це відео, яке ти відтворюєш',AMBIGUOUS:'Є кілька можливих відповідностей відтворенню'};
+ const status=p.state==='PAUSED'&&!matches.length?'SEARCHING':p.state;
+ $('playback-status').textContent=online?(titles[status]||titles.WAITING):'Зв’язок втрачено — дані про відтворення можуть бути застарілими';
  $('playback-help').textContent=(selectedCandidateId?`Твій вибір ${selectedCandidateId} збережено. Відтворення іншого відео чи реклами його не перемикає. `:'')+(p.state==='AMBIGUOUS'?'Зупини інші плеєри або обери джерело вручну. ':p.state==='UNMATCHED'?'Зачекай на запити плеєра або зміни якість. DASH, прямі MP4 та захищені відео можуть не підтримуватися. ':'')+'Підказка враховує відтворення й запити плеєра, але не відрізняє рекламу гарантовано. Вибір підтверджуєш ти; завантажуватиметься повне відео.';
  const seen=new Set();
  for(const match of matches){
   if(seen.has(match.candidateId))continue;seen.add(match.candidateId);
-  const c=choices.find(c=>c.id===match.candidateId),row=node('div'),text=`Джерело ${c.id} · ${match.playerId}${match.durationSeconds>0?' · '+durationLabel(match.durationSeconds):''}${match.width>0&&match.height>0?' · відтворюється '+match.width+'×'+match.height:''}`;
+  const c=choices.find(c=>c.id===match.candidateId),row=node('div'),text=`Джерело ${c.id} · ${match.playerId}${match.durationSeconds>0?' · '+durationLabel(match.durationSeconds):''}${match.width>0&&match.height>0?(p.state==='PAUSED'?' · ':' · відтворюється ')+match.width+'×'+match.height:''}`;
   const button=node('button',selectedCandidateId===c.id?'Вибрано':selectedCandidateId?'Змінити вибір на '+c.id:'Обрати це відео');
   button.type='button';button.setAttribute('data-candidate',c.id);
   button.disabled=!online||sending||selectedCandidateId===c.id||!!sourceAvailability(c).blocked;

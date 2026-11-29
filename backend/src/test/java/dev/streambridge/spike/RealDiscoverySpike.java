@@ -147,7 +147,12 @@ public final class RealDiscoverySpike {
             var lifecycle = new DiscoveryPageLifecycle(page, activity);
             lifecycleRef[0] = lifecycle;
             context.exposeBinding("__streambridgePlayback", (source, values) -> {
-                if (source.page() != page || !page.frames().contains(source.frame()) || values.length != 1
+                if (source.page() != page || !page.frames().contains(source.frame())) return null;
+                if (values.length == 2 && values[1] instanceof String id && (id.isEmpty() || id.matches("v[0-9]{1,6}"))) {
+                    playback.playerChanged(playerId(source.frame(), page), id);
+                    return null;
+                }
+                if (values.length != 1
                         || !(values[0] instanceof List<?> list) || list.size() > 16) return null;
                 var samples = new ArrayList<PlaybackObservation.Video>();
                 for (Object value : list) {

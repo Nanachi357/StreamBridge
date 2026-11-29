@@ -32,9 +32,11 @@ paywalls, CAPTCHA and access-control bypasses are outside the project scope.
   HLS playlist/segment requests in that frame; duration helps reject unrelated ads.
   Choose the suggested source explicitly, then select quality/audio as usual.
   Multiple possible matches remain ambiguous, and unsupported playback is explained.
-  New playback or ads never automatically replace a selected source. Suggestions
-  are advisory, expire when playback evidence is stale, and do not prove downloadability
-  or distinguish content from ads reliably. Full downloads still start at the beginning.
+  Pausing keeps the last uniquely matched source available for selection. When the
+  player changes episode or replaces that video, StreamBridge looks for a new match.
+  A confirmed selection stays pinned until the user changes it or its source becomes
+  unavailable. Playback suggestions cannot reliably distinguish content from ads.
+  Full downloads still start at the beginning.
 - Search continues until selection, cancellation or a browser lifecycle/error
   event ends it. There is no three-minute observation limit or cumulative
   24-playlist stop. Bounded caches and individual request timeouts still apply;
