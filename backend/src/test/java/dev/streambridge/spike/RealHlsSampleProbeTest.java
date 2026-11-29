@@ -12,6 +12,9 @@ class RealHlsSampleProbeTest {
 
     @Test void silentVideoCanBePreviewedAndFullyDownloaded() throws Exception { encodedTransfer("silent"); }
     @Test void fullTransferKeepsEmbeddedAudio() throws Exception { encodedTransfer("muxed"); }
+    @Test void standaloneTransferRecoversFromOneSegmentTimeoutWithoutDuplicatingMedia() throws Exception {
+        encodedTransfer("standalone-timeout");
+    }
     @Test void fullTransferKeepsSelectedSeparateAudio() throws Exception { encodedTransfer("separate"); }
     @Test void fullTransferRejectsMissingSelectedSeparateAudio() throws Exception { encodedTransfer("missing-audio"); }
     @Test void fullTransferKeepsSelectedInBandAudio() throws Exception { encodedTransfer("in-band"); }
@@ -29,7 +32,8 @@ class RealHlsSampleProbeTest {
         boolean inBand = mode.equals("in-band") || mode.equals("missing-in-band");
         Path video = directory.resolve("fixture.ts"), audio = directory.resolve("audio.ts");
         var command = new ArrayList<>(List.of(generator.toString(), "-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=10"));
-        if (mode.equals("muxed") || mode.equals("in-band")) command.addAll(List.of("-f", "lavfi", "-i", "sine=frequency=440"));
+        boolean standalone = mode.equals("standalone-timeout");
+        if (mode.equals("muxed") || mode.equals("in-band") || standalone) command.addAll(List.of("-f", "lavfi", "-i", "sine=frequency=440"));
         command.addAll(List.of("-t", "2", "-c:v", "libx264", "-threads", "1", "-bf", "0", "-g", "10", "-c:a", "aac", "-f", "mpegts", video.toString()));
         HlsDownloadSpike.runChecked(command, directory.resolve("generate.log"), 10_000);
         if (mode.equals("separate")) HlsDownloadSpike.runChecked(List.of(generator.toString(), "-nostdin", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=880",
@@ -38,7 +42,9 @@ class RealHlsSampleProbeTest {
         // A selected audio playlist returning valid TS with video only must not silently lose audio.
         byte[] audioBytes = mode.equals("separate") ? Files.readAllBytes(audio) : videoBytes;
         var catalog = new HlsCandidateCatalog(uri -> "fixture");
-        catalog.observe("https://example.org/master", "https://example.org/page", "#EXTM3U\n"
+        if (standalone) catalog.observe("https://example.org/media", "https://example.org/page",
+                "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n/video.ts\n#EXT-X-ENDLIST\n");
+        else catalog.observe("https://example.org/master", "https://example.org/page", "#EXTM3U\n"
                 + (separate || inBand ? "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"sound\",NAME=\"Selected\"" + (separate ? ",URI=\"/audio\"" : "") + "\n" : "")
                 + "#EXT-X-STREAM-INF:BANDWIDTH=100000,RESOLUTION=" + (mode.startsWith("wrong-resolution") ? "1280x720" : "96x64")
                 + (separate || inBand ? ",AUDIO=\"sound\"" : "") + "\n/media\n");
@@ -66,6 +72,8 @@ class RealHlsSampleProbeTest {
                 (uri, limits, budget) -> {
                     fetchedPaths.add(uri.getPath());
                     budget.claim();
+                    if (standalone && fetchedPaths.equals(List.of("/media", "/video.ts")))
+                        throw new BoundedResourceFetcher.FetchException(BoundedResourceFetcher.Failure.TIMEOUT);
                     byte[] bytes = switch (uri.getPath()) {
                         case "/media", "/audio" -> ("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n"
                                 + (uri.getPath().equals("/audio") ? "/audio.ts" : "/video.ts") + "\n#EXT-X-ENDLIST\n").getBytes(StandardCharsets.UTF_8);
@@ -75,6 +83,7 @@ class RealHlsSampleProbeTest {
                     };
                     return new BoundedResourceFetcher.Resource(uri, bytes);
                 }, tools, feedback);
+        if (standalone) assertEquals(List.of("/media", "/video.ts", "/video.ts"), fetchedPaths);
         if (mode.startsWith("wrong-resolution")) {
             assertEquals(mode.equals("wrong-resolution"), previewed.get());
             // A rejected preview must not be fetched again as a full download after confirmation.

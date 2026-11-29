@@ -121,7 +121,8 @@ final class RealHlsSampleProbe {
                     for (var segment : selectedSegments) {
                         checkCancelled(feedback);
                         if (full) requireSpace(directory, stagedBytes + 16L * 1024 * 1024);
-                        var resource = fetch(fetcher, segment.uri(), 8 * 1024 * 1024, budget, requests);
+                        var resource = full ? fetchFullSegment(fetcher, segment.uri(), budget, feedback, log)
+                                : fetch(fetcher, segment.uri(), 8 * 1024 * 1024, budget, requests);
                         // Metadata can understate size. Pause once on an unexpected actual-size crossing.
                         if (full && !largeApproved && budget.bytes > DownloadReview.WARNING_BYTES) {
                             if (!approve(review.withTransferredBytes(budget.bytes), approval, log)) return Result.CANCELLED;
@@ -195,7 +196,7 @@ final class RealHlsSampleProbe {
             String reason = failure instanceof MediaResolution.Mismatch ? "MEDIA_RESOLUTION_MISMATCH"
                     : failure instanceof BoundedResourceFetcher.FetchException f ? f.diagnosticCode() : failure.getClass().getSimpleName();
             feedback.failure(failure instanceof MediaResolution.Mismatch ? reason : stage + "_" + reason);
-            log.accept("SAMPLE_FAILED stage=" + stage + " reason=" + reason + "; no bypass or retry; output not published");
+            log.accept("SAMPLE_FAILED stage=" + stage + " reason=" + reason + "; output not published");
             return Result.FAILED;
         } finally {
             boolean cleaned = !processMayBeRunning;
@@ -240,7 +241,30 @@ final class RealHlsSampleProbe {
         budget.bytes += resource.size();
         return resource;
     }
+    private static BoundedResourceFetcher.Resource fetchFullSegment(HlsAcquisition.Fetch fetcher, URI uri,
+            Budget budget, TransferFeedback feedback, Consumer<String> log) throws Exception {
+        var limits = new BoundedResourceFetcher.Limits(8 * 1024 * 1024, 2,
+                Duration.ofSeconds(30), Duration.ofSeconds(8), Duration.ofSeconds(15));
+        for (int attempt = 0; ; attempt++) {
+            checkCancelled(feedback);
+            var requests = new BoundedResourceFetcher.RequestBudget(3);
+            try {
+                var resource = fetcher.get(uri, limits, requests);
+                budget.bytes += resource.size();
+                return resource;
+            } catch (BoundedResourceFetcher.FetchException failure) {
+                if (failure.failure() != BoundedResourceFetcher.Failure.TIMEOUT || attempt >= 1 || budget.segmentRetries >= 12) throw failure;
+                budget.segmentRetries++;
+                log.accept("SEGMENT_TIMEOUT_RETRY");
+                Thread.sleep(500);
+            } finally {
+                budget.requests += requests.used();
+            }
+        }
+    }
+
     private static final class Budget {
+        int segmentRetries;
         final long started = System.nanoTime(); long bytes; int requests;
         final boolean full;
         Budget(boolean full) { this.full = full; }
