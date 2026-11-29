@@ -112,6 +112,7 @@ final class RealHlsSampleProbe {
             for (int i = 0; i < playlists.size(); i++) {
                 checkCancelled(feedback);
                 feedback.phase("FETCHING");
+                feedback.progress(allCompleted, allSegments, budget.bytes);
                 stage = "SEGMENTS_" + plan.inputs().get(i).role();
                 Path inputFile = directory.resolve("input-" + i + ".ts"); temporary.add(inputFile);
                 try (var output = Files.newOutputStream(inputFile, StandardOpenOption.CREATE_NEW)) {
@@ -136,7 +137,7 @@ final class RealHlsSampleProbe {
                         stagedBytes += bytes.length;
                         completed++;
                         allCompleted++;
-                        if (allCompleted % 5 == 0 || allCompleted == allSegments) feedback.progress(allCompleted, allSegments, budget.bytes);
+                        feedback.progress(allCompleted, allSegments, budget.bytes);
                         if (full && (completed % 25 == 0 || completed == selectedSegments.size())) {
                             log.accept("SAMPLE_PROGRESS input=" + i + " segments=" + completed + "/" + selectedSegments.size() + " payloadBytes=" + budget.bytes);
                         }

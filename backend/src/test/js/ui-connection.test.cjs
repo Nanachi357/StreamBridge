@@ -43,8 +43,67 @@ function fixture(hash='',stored='',storageBlocked=false){
   EventSource:class{constructor(){this.listeners={};streams.push(this);}close(){this.closed=true;}addEventListener(type,fn){this.listeners[type]=fn;}},
  };
  vm.runInNewContext(code,context);
+ element('start-form').requestSubmit=()=>element('start-form').events.submit({preventDefault(){}});
  return {element,location,listeners,requests,streams,state,change(value){location.hash='#'+value;listeners.hashchange();},emit(stream=streams.at(-1)){stream.listeners.state({data:JSON.stringify(state)});}};
 }
+
+test('segment percentage never claims the completed file; later stages are indeterminate',async()=>{
+ const f=fixture('#valid');await tick();
+ Object.assign(f.state,{status:'RUNNING',workerAlive:true,phase:'FETCHING',progress:{completed:0,total:10,bytes:400}});f.emit();
+ assert.equal(f.element('progress').hidden,false);assert.equal(f.element('progress').value,0);
+ f.state.progress={completed:3,total:10,bytes:1048576};f.emit();
+ assert.equal(f.element('progress').value,30);assert.match(f.element('numbers').textContent,/30% сегментів/);
+ f.state.progress.completed=10;f.emit();assert.match(f.element('numbers').textContent,/не відсоток готовності файла/);
+ for(const [phase,detail] of [['PROBING',/доріжку/],['REMUXING',/без перекодування/],['VERIFYING',/весь файл/],['SAVING',/вибрану папку/]]){
+  f.state.phase=phase;f.emit();assert.equal(f.element('progress').hidden,false);assert.equal(f.element('progress').value,undefined);assert.match(f.element('transfer-detail').textContent,detail);assert.equal(f.element('result').hidden,true);
+ }
+ Object.assign(f.state,{status:'SUCCEEDED',phase:'FINISHED',workerAlive:false,fileReady:true,outputPath:'D:/video.mp4'});f.emit();
+ assert.equal(f.element('progress').hidden,true);assert.equal(f.element('result').hidden,false);assert.equal(f.element('transfer-detail').textContent,'');
+});
+
+test('separate audio resumes segment progress and disconnection never looks like active progress',async()=>{
+ const f=fixture('#valid');await tick();Object.assign(f.state,{status:'RUNNING',phase:'PROBING',workerAlive:true,progress:{completed:10,total:20,bytes:1000}});f.emit();
+ f.state.phase='FETCHING';f.emit();assert.equal(f.element('progress').value,50);
+ f.streams.at(-1).onerror();assert.equal(f.element('progress').hidden,true);assert.match(f.element('numbers').textContent,/Останні дані/);assert.match(f.element('transfer-detail').textContent,/поточний прогрес невідомий/);
+ f.emit();assert.equal(f.element('progress').hidden,false);assert.equal(f.element('progress').value,50);
+ f.change('bad');await tick();assert.equal(f.element('progress').hidden,true);assert.match(f.element('transfer-detail').textContent,/поточний прогрес невідомий/);
+ f.change('valid');await tick();f.emit();assert.equal(f.element('progress').hidden,false);
+ Object.assign(f.state,{phase:'CANCELLING'});f.emit();assert.equal(f.element('progress').hidden,true);assert.match(f.element('transfer-detail').textContent,/очищення/);
+ Object.assign(f.state,{phase:'FINISHED',status:'CANCELLED',workerAlive:false});f.emit();assert.equal(f.element('progress').hidden,true);assert.equal(f.element('recovery').hidden,true);
+});
+
+test('failure advice distinguishes network, access, TLS, media and save failures',async()=>{
+ const f=fixture('#valid');await tick();Object.assign(f.state,{status:'FAILED',phase:'FINISHED'});
+ for(const [code,advice] of [
+  ['SEGMENTS_SELECTED_VARIANT_TIMEOUT',/Перевір інтернет/],['SEGMENTS_SELECTED_VARIANT_HTTP_STATUS_503',/Сервер відео/],
+  ['PLAYLIST_SELECTED_VARIANT_HTTP_STATUS_403',/Посилання могло застаріти/],['SEGMENTS_SELECTED_VARIANT_IO_TLS_CERTIFICATE',/сертифікатів залишається увімкненою/],
+  ['PLAYLIST_SELECTED_VARIANT_ENCODED_BODY',/не підтримуються/],['PLAYLIST_SELECTED_VARIANT_BLOCKED_ADDRESS',/мережеві перевірки/],
+  ['MEDIA_RESOLUTION_MISMATCH',/роздільність/],['DECODE_IOException',/перевірити медіафайл/],['OUTPUT_SAVE_FAILED',/вільне місце/],['WORKER_FAILED',/технічний звіт/]]){
+  f.state.error=code;f.emit();assert.match(f.element('error').textContent,advice);assert.ok(f.element('error').textContent.includes(code));assert.equal(f.element('recovery').hidden,false);
+ }
+});
+
+test('failed preview recommends shorter duration only for its resource budgets',async()=>{
+ const f=fixture('#valid');await tick();Object.assign(f.state,{status:'RUNNING',phase:'AWAITING_CONFIRMATION'});
+ for(const code of ['HTTP_STATUS_403','TIMEOUT','IO_TLS_CERTIFICATE','PREVIEW_UNAVAILABLE']){
+  f.state.previewError=code;f.emit();const text=f.element('preview-status').textContent;
+  assert.ok(text.includes(code));assert.doesNotMatch(text,/коротший/);assert.match(text,/спочатку скасуй/);assert.match(text,/також може не вдатися/);
+ }
+});
+
+test('new search after failure is explicit and blocked during cleanup, offline and folder choice',async()=>{
+ const f=fixture('#valid');await tick();f.element('page-url').value='https://example.org/video';
+ Object.assign(f.state,{status:'FAILED',phase:'FINISHED',error:'WORKER_FAILED',workerAlive:true,cleanupUncertain:true});f.emit();
+ assert.equal(f.element('restart-search').disabled,true);assert.equal(f.element('cleanup').hidden,false);
+ f.state.workerAlive=false;f.state.choosingFolder=true;f.emit();assert.equal(f.element('restart-search').disabled,true);
+ f.state.choosingFolder=false;f.emit();assert.equal(f.element('restart-search').disabled,false);
+ f.streams.at(-1).onerror();f.element('restart-search').events.click();assert.equal(f.requests.filter(r=>r.url==='/api/start').length,0);
+ f.emit();assert.equal(f.requests.filter(r=>r.url==='/api/start').length,0);
+ f.element('restart-search').events.click();f.element('restart-search').events.click();await tick();
+ const starts=f.requests.filter(r=>r.url==='/api/start');assert.equal(starts.length,1);assert.deepEqual(JSON.parse(starts[0].options.body),{url:'https://example.org/video'});
+ assert.match(f.element('recovery-help').textContent,/не продовжує обірване/);
+ Object.assign(f.state,{status:'RUNNING',phase:'STARTING',error:'',progress:{}});f.emit();assert.equal(f.element('recovery').hidden,true);assert.equal(f.element('error').textContent,'');assert.equal(f.element('numbers').textContent,'');
+});
 test('missing key explains disabled start beside controls',async()=>{
  const f=fixture();await tick();assert.equal(f.element('start').disabled,true);
  assert.match(f.element('connection-help').textContent,/Немає ключа/);assert.equal(f.requests.length,0);

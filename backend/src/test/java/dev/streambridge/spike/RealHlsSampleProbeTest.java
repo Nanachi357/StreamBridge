@@ -112,15 +112,23 @@ class RealHlsSampleProbeTest {
     @Test void approvedLargeDownloadCanExceedOldRequestCapAndCleansUpOnLaterFailure() throws Exception {
         var paths = new ArrayList<String>();
         var cleanup = new ArrayList<String>();
+        var progress = new ArrayList<Integer>();
         var feedback = new TransferFeedback() {
             public void cleanupComplete() { cleanup.add("complete"); }
             public void cleanupUncertain() { cleanup.add("uncertain"); }
+            public void progress(int completed, int total, long bytes) {
+                assertEquals(1201, total);
+                progress.add(completed);
+                assertTrue(bytes > 0);
+            }
         };
         // Deliberately fail the final segment, before any media tool is launched.
         assertEquals(RealHlsSampleProbe.Result.FAILED, runLarge(true, paths, feedback));
         assertEquals(List.of("complete"),cleanup);
         assertEquals(1202, paths.size());
         assertEquals("/segment-1200", paths.getLast());
+        assertEquals(java.util.stream.IntStream.rangeClosed(0, 1200).boxed().toList(), progress,
+                "Report zero before waiting for the first segment and every successfully staged segment; never count the failed one");
         try (var files = Files.walk(directory)) {
             assertTrue(files.noneMatch(p -> p.toString().endsWith(".ts") || p.toString().endsWith(".part") || p.toString().endsWith(".mp4")));
         }

@@ -43,6 +43,11 @@ paywalls, CAPTCHA and access-control bypasses are outside the project scope.
   detail of the source or detect every mid-stream resolution change.
 - Progress, cancellation, remembered output directory and collision-safe names
   (`video.mp4`, `video (1).mp4`, ...) are available. Windows Downloads is the default.
+  Download percentages count acquired segments, not overall file completion.
+  Track checks, MP4 assembly, full verification and saving have separate status
+  explanations without estimated percentages. Connection loss marks counters as
+  last-known. Failures offer relevant recovery guidance and an explicit new search;
+  interrupted downloads do not resume and require a new selection and confirmation.
 
 ## Current limits
 

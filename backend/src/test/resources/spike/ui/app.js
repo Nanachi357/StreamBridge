@@ -102,6 +102,33 @@ function controls(){
  $('start').disabled=!online||sending||!!state?.workerAlive||state?.status==='RUNNING'||!!state?.choosingFolder;$('page-url').disabled=!!state?.workerAlive;
  $('confirm').disabled=!online||sending||!!state?.choosingFolder||state?.previewError==='MEDIA_RESOLUTION_MISMATCH'||state?.phase!=='AWAITING_CONFIRMATION';$('cancel').disabled=!online||sending||state?.phase==='CANCELLING';
  $('choose-folder').disabled=!online||sending||!!state?.choosingFolder||(state?.status==='RUNNING'&&state?.phase!=='AWAITING_CONFIRMATION');previewControls();
+ $('restart-search').disabled=$('start').disabled;
+}
+function transferProgress(){
+ const p=state?.progress||{},phase=state?.phase;
+ const steps={FETCHING:'Отримуємо відео й аудіо частинами. Відсоток стосується кількості сегментів, а не всього завдання.',PROBING:'Перевіряємо отриману доріжку. Якщо аудіо окреме, далі буде отримано його сегменти.',REMUXING:'Усі сегменти отримано. Складаємо MP4 без перекодування; файл ще не готовий.',VERIFYING:'MP4 зібрано. Перевіряємо весь файл, його тривалість і роздільність. Це може тривати довше за складання.',SAVING:'Перевірки пройдено. Записуємо файл у вибрану папку; дочекайся повідомлення «Готово».',CANCELLING:'Очікуємо завершення процесів і очищення тимчасових файлів. Новий пошук стане доступним після завершення.'};
+ const active=state?.status==='RUNNING'&&!!steps[phase];
+ $('transfer-detail').textContent=!online&&active?'Зв’язок втрачено. Це останні отримані дані; поточний прогрес невідомий. Операція могла продовжитися.':active?steps[phase]:'';
+ $('progress').hidden=!online||!active||phase==='CANCELLING';
+ const measured=phase==='FETCHING'&&Number.isFinite(p.total)&&p.total>0&&Number.isFinite(p.completed)&&p.completed>=0&&p.completed<=p.total;
+ if(measured)$('progress').value=100*p.completed/p.total;else $('progress').removeAttribute('value');
+ $('progress').setAttribute('aria-label',phase==='FETCHING'?'Отримання сегментів':'Обробка відео: точний відсоток невідомий');
+ $('numbers').textContent=p.total>0?`${online?'Отримано':'Останні дані'}: ${p.completed} / ${p.total} сегментів · ${(p.bytes/1024/1024).toFixed(1)} MiB.${measured?' '+Math.floor(100*p.completed/p.total)+'% сегментів.':''}${state?.fileReady?'':' Це не відсоток готовності файла.'}`:'';
+}
+function failureHelp(code){
+ if(code==='OUTPUT_SAVE_FAILED')return 'Не вдалося зберегти файл. Перевір вільне місце й доступ до папки або скористайся кнопкою «Вибрати папку…». Потім почни новий пошук; автоматичного повторного збереження немає.';
+ if(/_HTTP_STATUS_(401|403|404|410)$/.test(code))return 'Сайт відхилив запит або ресурс уже недоступний. Посилання могло застаріти. Почни новий пошук, запусти потрібне відео й повторно вибери джерело.';
+ if(/_IO_TLS(?:_CERTIFICATE|_HANDSHAKE)?$/.test(code))return 'Не вдалося встановити захищене з’єднання із сервером відео. Перевір дату й час Windows та доступність сайту. Перевірка сертифікатів залишається увімкненою; якщо збій повториться, збережи технічний звіт.';
+ if(/_(TIMEOUT|IO_(DNS|CONNECT|UNREACHABLE|SOCKET|CONNECTION_CLOSED))$/.test(code)||/_HTTP_STATUS_5\d\d$/.test(code))return 'Сервер відео не відповів вчасно або з’єднання перервалось. Перевір інтернет і відтворення на сайті, потім почни новий пошук.';
+ if(/_(BLOCKED_ADDRESS|DNS_FAILED|INVALID_URI|REDIRECT_LIMIT|REDIRECT_LOOP|DOWNGRADE)$/.test(code))return 'Запит не пройшов мережеві перевірки. Обери інше джерело; захист не вимикається. Якщо це очікуване джерело, збережи технічний звіт.';
+ if(code==='CACHE_REPLAY_DISALLOWED'||/_(ENCODED_BODY|TOO_LARGE)$/.test(code)||/^PLAYLIST_.*_(IllegalArgumentException|IllegalStateException|CharacterCodingException)$/.test(code))return 'Дані джерела змінилися, не підтримуються або перевищують допустимий розмір. Почни новий пошук і вибери інше джерело чи якість.';
+ if(/^(PROBE_INPUT_|REMUX_|DECODE_|OUTPUT_PROBE_)/.test(code))return 'Не вдалося скласти або перевірити медіафайл. Почни новий пошук і перевір фрагмент іншої якості чи джерела. Якщо помилка повторюється, збережи технічний звіт.';
+ return '';
+}
+function recovery(){
+ const failed=state?.status==='FAILED';
+ $('recovery').hidden=!failed;
+ $('recovery-help').textContent=failed?'Новий пошук не продовжує обірване завантаження: джерело потрібно вибрати й підтвердити знову. Адреса сторінки залишається у полі вище. Якщо її немає — введи її там.':'';
 }
 function clearPreview(){const video=$('preview-video');if(video.getAttribute('src')){video.pause();video.removeAttribute('src');video.load();}video.hidden=true;$('preview-metadata').textContent='';}
 function discoveryBrowserLabel(){
@@ -161,12 +188,10 @@ function display(next){
  discoveryErrors.DISCOVERY_BROWSER_START_FAILED='Не вдалося запустити браузер пошуку з обов’язковою пісочницею. Захист не вимикався. Установи або онови браузер, у якому відкрито цей інтерфейс (Google Chrome або Microsoft Edge); якщо він уже є, перевір його політики й технічний звіт.';
  discoveryErrors.DISCOVERY_STARTUP_TIMEOUT='Підготовка браузера пошуку не завершилась за 4 хвилини. Спробуй знову; якщо помилка повторюється, збережи технічний звіт.';
  discoveryErrors.MEDIA_RESOLUTION_MISMATCH='Фактична роздільність відео не відповідає вибраній у плейлисті. Файл не збережено. Почни новий пошук і вибери інше джерело або якість.';
- $('error').textContent=state.error?(discoveryErrors[state.error]||`Код: ${state.error}. Якщо проблема повторюється, збережи технічний звіт.`):'';
+ $('error').textContent=state.error?`${discoveryErrors[state.error]||failureHelp(state.error)||'Не вдалося завершити операцію. Якщо проблема повторюється, збережи технічний звіт.'} Код: ${state.error}.`:'';
  $('cleanup').hidden=!state.cleanupUncertain;$('cancel').hidden=!state.workerAlive;$('result').hidden=!state.fileReady;
  if(state.fileReady){$('output-path').textContent=state.outputPath;$('file').href='/api/file/'+encodeURIComponent(state.discoveryId);}
- const p=state.progress||{};$('progress').hidden=state.phase!=='FETCHING'||!p.total;
- $('progress').value=p.total?100*p.completed/p.total:0;
- $('numbers').textContent=p.total?`${p.completed} / ${p.total} сегментів · ${(p.bytes/1024/1024).toFixed(1)} MiB отримано.${state.fileReady?'':' 100% сегментів ще не означає готовий файл.'}`:'';
+ transferProgress();recovery();
  $('destination-path').textContent=state.outputDirectory||'';
  $('folder-status').textContent=state.choosingFolder?'Вибери папку в окремому вікні Windows.':state.folderError?'Не вдалося вибрати папку. Перевір доступ до неї та спробуй ще раз.':'';
  $('folder-notice').hidden=!state.folderNotice;
@@ -174,7 +199,7 @@ function display(next){
  const video=$('preview-video');
  if(state.previewReady){const src='/api/preview/'+encodeURIComponent(state.discoveryId)+'?v='+state.previewRevision;if(video.getAttribute('src')!==src){clearPreview();video.src=src;}video.hidden=false;}else clearPreview();
  const previewLimits={PREVIEW_REQUEST_LIMIT:'Перевищено бюджет запитів передперегляду.',PREVIEW_BYTE_LIMIT:'Перевищено бюджет даних передперегляду (128 MiB).',PREVIEW_TIME_LIMIT:'Вичерпано час передперегляду (2 хвилини).'};
- $('preview-status').textContent=state.phase==='PREVIEWING'?'Отримуємо початкові сегменти та готуємо фрагмент…':state.previewError==='MEDIA_RESOLUTION_MISMATCH'?'Фактична роздільність фрагмента не відповідає вибраній у плейлисті. Скасуй пошук і вибери інше джерело або якість.':state.previewError?`${previewLimits[state.previewError]||`Передперегляд недоступний (${state.previewError}).`} Спробуй коротший фрагмент. Повне завантаження можна підтвердити окремо.`:state.previewReady?'Фрагмент готовий. Натисни ▶ для перегляду.':'';
+ $('preview-status').textContent=state.phase==='PREVIEWING'?'Отримуємо початкові сегменти та готуємо фрагмент…':state.previewError==='MEDIA_RESOLUTION_MISMATCH'?'Фактична роздільність фрагмента не відповідає вибраній у плейлисті. Скасуй пошук і вибери інше джерело або якість.':state.previewError?(previewLimits[state.previewError]?`${previewLimits[state.previewError]} Спробуй коротший фрагмент. Повне завантаження можна підтвердити окремо.`:`Передперегляд недоступний. ${failureHelp('PREVIEW_'+state.previewError)||'Перевір доступність відео на сайті. За повторного збою збережи технічний звіт.'} Для нового пошуку спочатку скасуй поточну операцію. Повне завантаження також може не вдатися. Код: ${state.previewError}.`):state.previewReady?'Фрагмент готовий. Натисни ▶ для перегляду.':'';
  const r=state.review||{};$('review-panel').hidden=!['AWAITING_CONFIRMATION','PREVIEWING'].includes(state.phase);
  if(r.token&&r.token!==previewToken){previewToken=r.token;$('preview-seconds').value=String(Math.min(5000,r.previewMaximumMillis||5000)/1000);$('preview-settings').open=false;}
  $('preview-settings').hidden=!r.previewAvailable;
@@ -187,6 +212,7 @@ function display(next){
 async function request(path,data){const response=await fetch(path,{signal:AbortSignal.timeout(10000),method:data===undefined?'GET':'POST',headers:{'X-StreamBridge-Key':key,...(data===undefined?{}:{'Content-Type':'application/json'})},...(data===undefined?{}:{body:JSON.stringify(data)})});if(!response.ok){const detail=await response.json().catch(()=>({}));if(detail.error==='UNSUPPORTED_BROWSER')throw new Error('Відкрий StreamBridge у Google Chrome або Microsoft Edge на Windows. Пошук використовує той самий браузер.');throw new Error(response.status===403?'Доступ відхилено (403). Відкрий актуальне посилання з вікна запуску StreamBridge.':response.status===409?'Стан змінився. Онови вибір і спробуй ще раз.':`Запит не виконано (${response.status}).`);}return response.json();}
 async function command(path,data){if(sending||!online)return;const attempt=connectionAttempt;sending=true;controls();try{const next=await request(path,data);if(attempt===connectionAttempt)display(next);}catch(error){if(attempt===connectionAttempt)$('error').textContent=error.message;}finally{sending=false;controls();}}
 $('start-form').addEventListener('submit',event=>{event.preventDefault();if(!state?.workerAlive){catalogRevision=-1;command('/api/start',{url:$('page-url').value.trim()});}});
+ $('restart-search').addEventListener('click',()=>{if(!$('restart-search').disabled)$('start-form').requestSubmit();});
 $('variant').addEventListener('change',variantChanged);$('audio').addEventListener('change',controls);
 function pinChoice(){return command('/api/pin',{id:state.discoveryId,revision:selectedRevision,candidate:selectedCandidateId});}
 $('pin-retry').addEventListener('click',pinChoice);
@@ -202,13 +228,13 @@ $('cancel').addEventListener('click',()=>{clearPreview();command('/api/cancel',{
 async function report(){try{$('report').value=JSON.stringify(await request('/api/report'),null,2);}catch(error){$('error').textContent=error.message;}}
 $('refresh-report').addEventListener('click',report);$('report-details').addEventListener('toggle',()=>{if($('report-details').open)report();});
 async function connect(){
- const attempt=++connectionAttempt;events?.close();online=false;connectionMessage('Підключення…');controls();
+ const attempt=++connectionAttempt;events?.close();online=false;connectionMessage('Підключення…');controls();transferProgress();
  try{if(!key)throw new Error('Немає ключа сеансу. Відкрий UI через вікно запуску StreamBridge або його повне стартове посилання.');
  await request('/api/session',{});if(attempt!==connectionAttempt)return;
  const next=await request('/api/state');if(attempt!==connectionAttempt)return;
  display(next);
  events=new EventSource('/api/events');events.addEventListener('state',event=>{if(attempt!==connectionAttempt)return;online=true;connectionMessage('Підключено · лише цей комп’ютер');display(JSON.parse(event.data));});
- events.onerror=()=>{if(attempt!==connectionAttempt)return;online=false;connectionMessage('Зв’язок втрачено · перепідключення… Перевір, чи працює StreamBridge.');controls();discoveryActivity();};
+ events.onerror=()=>{if(attempt!==connectionAttempt)return;online=false;connectionMessage('Зв’язок втрачено · перепідключення… Перевір, чи працює StreamBridge.');controls();discoveryActivity();transferProgress();};
  }catch(error){if(attempt!==connectionAttempt)return;online=false;connectionMessage(error.message);$('error').textContent=error.message;controls();}
 }
 $('reconnect').addEventListener('click',()=>{readKey();connect();});
