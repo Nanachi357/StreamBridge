@@ -35,8 +35,8 @@ try {
     $env:JAVA_HOME = $jdk
     $env:PATH = "$jdk/bin;$wix;$oldPath"
     $releaseArguments = @()
-    if ($Profile -eq 'AlphaCandidate') { $releaseArguments = @('-PreleaseVersion=0.1.0-alpha.1') }
-    & "$repo/backend/gradlew.bat" -p "$repo/backend" packageWindowsApp --offline --no-daemon "-PbundledMediaDirectory=$media/runtime" @releaseArguments
+    if ($Profile -eq 'AlphaCandidate') { $releaseArguments = @("-PreleaseVersion=$($settings.releaseVersion)") }
+    & "$repo/backend/gradlew.bat" -p "$repo/backend" packageWindowsApp --offline --no-daemon "-PbundledMediaDirectory=$media/runtime" "-PwindowsVersion=$($settings.version)" @releaseArguments
     if ($LASTEXITCODE -ne 0) { throw 'Application image build failed.' }
     $image = (Get-Content -LiteralPath "$repo/backend/build/windows-app/latest-path.txt" -Raw).Trim()
     $mediaFiles = @(Get-ChildItem -LiteralPath "$media/runtime" -File | ForEach-Object {
@@ -70,11 +70,11 @@ try {
     # Per-user installation; stable public identity is separate from private tests.
     & "$jdk/bin/jpackage.exe" --type exe --name StreamBridge --app-version $settings.version --app-image $image --dest $destination --vendor 'Vladyslav Ponomarenko' --description $settings.description --win-per-user-install --install-dir $settings.directory --win-menu --win-menu-group $settings.menu --win-shortcut --win-upgrade-uuid $settings.upgradeCode --temp "$destination/jpackage-work"
     if ($LASTEXITCODE -ne 0) { throw 'EXE installer build failed.' }
-    $installer = Join-Path $destination 'StreamBridge-0.1.0.exe'
+    $installer = Join-Path $destination "StreamBridge-$($settings.version).exe"
     if (!(Test-Path -LiteralPath $installer -PathType Leaf)) { throw 'Installer not produced.' }
     # Recheck after packaging, retaining the exact same inventory for installed-file comparison.
     & "$PSScriptRoot/Verify-FileInventory.ps1" -Root $image -Manifest "$destination/image-manifest.json"
-    & "$PSScriptRoot/Verify-InstallerPayload.ps1" -Installer $installer -ImageManifest "$destination/image-manifest.json" -WixDirectory $wix -WorkDirectory "$destination/payload-check" -InstallDirectory $settings.directory -ExpectedUpgradeCode $settings.upgradeCode
+    & "$PSScriptRoot/Verify-InstallerPayload.ps1" -Installer $installer -ImageManifest "$destination/image-manifest.json" -WixDirectory $wix -WorkDirectory "$destination/payload-check" -InstallDirectory $settings.directory -ExpectedUpgradeCode $settings.upgradeCode -ExpectedVersion $settings.version
     Copy-Item -LiteralPath "$destination/payload-check/payload-manifest.json" -Destination "$destination/payload-manifest.json"
     if ($settings.asset -ne (Split-Path -Leaf $installer)) {
         Rename-Item -LiteralPath $installer -NewName $settings.asset
@@ -86,7 +86,7 @@ try {
         sha256=(Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
         payload_manifest_sha256=(Get-FileHash -LiteralPath "$destination/payload-manifest.json").Hash.ToLowerInvariant()
         source_commit=$sourceCommit; uncommitted_changes=$dirty
-        install_directory=$settings.directory; upgrade_code=$settings.upgradeCode
+        install_directory=$settings.directory; upgrade_code=$settings.upgradeCode; windows_version=$settings.version
         ffmpeg_manifest_sha256=(Get-FileHash -LiteralPath "$media/SHA256SUMS").Hash.ToLowerInvariant()
         runtime_recipe_sha256=(Get-FileHash -LiteralPath "$repo/backend/build.gradle.kts").Hash.ToLowerInvariant()
         image=$image

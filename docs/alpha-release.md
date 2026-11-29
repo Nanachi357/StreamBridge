@@ -1,6 +1,6 @@
-# Alpha.1 candidate packaging
+# Alpha.2 candidate packaging
 
-This procedure prepares **local, unpublished** `v0.1.0-alpha.1` candidates for
+This procedure prepares **local, unpublished** `v0.1.0-alpha.2` candidates for
 Windows 11 x64. It does not create a tag, release, upload or installation. Chrome
 Stable or Edge Stable is required on the recipient's machine; Java and the owned minimal FFmpeg
 runtime are included. Browser redistribution is outside this package.
@@ -27,11 +27,18 @@ in the existing user-profile data directory. Close/uninstall a private test
 installation before public acceptance to avoid two launchers using the same data.
 Uninstall retains completed videos and user-profile settings/diagnostics.
 
-The display/asset/JAR version is `0.1.0-alpha.1`; Windows Installer's numeric
-version is `0.1.0`. Increase the numeric version for every later distributed
+The display/asset/JAR version is `0.1.0-alpha.2`; Windows Installer's numeric
+version is `0.1.1`. Increase the numeric version for every later distributed
 installer, including another alpha; do not change the public UpgradeCode or reuse
 the same numeric version for a different upgrade. Windows version and SemVer label
 are separate fields. The candidate is unsigned; signing is not claimed.
+
+Alpha.1 used numeric version `0.1.0`; alpha.2 uses `0.1.1` with the same public
+UpgradeCode and installation directory. `Get-InstallerProfile.ps1` supplies the
+release label, asset names and numeric version to the build and material scripts.
+The builder passes `releaseVersion` and `windowsVersion` to Gradle so the JAR,
+app-image, EXE and payload verification agree. Private/developer defaults remain
+`0.1.0` and are not public release identifiers.
 
 The builder verifies all embedded MSI files, current-user installation scope,
 installation directory, vendor, numeric version and UpgradeCode without executing
@@ -56,7 +63,7 @@ commit `b40e9a32c24033e11b77baf2c91a704382f898ed`, saved as
 Do not put downloaded/generated assets in Git.
 
 ```powershell
-./scripts/Prepare-AlphaMaterials.ps1 -CandidateDirectory C:/candidates/alpha1 -FfmpegBundleDirectory C:/inputs/streambridge-ffmpeg -JavaMaterialsDirectory C:/inputs/java-materials -WixSourceArchive C:/inputs/wix3141-source.tar.gz -OutputDirectory C:/candidates/alpha1-materials
+./scripts/Prepare-AlphaMaterials.ps1 -CandidateDirectory C:/candidates/alpha2 -FfmpegBundleDirectory C:/inputs/streambridge-ffmpeg -JavaMaterialsDirectory C:/inputs/java-materials -WixSourceArchive C:/inputs/wix3141-source.tar.gz -OutputDirectory C:/candidates/alpha2-materials
 ```
 
 Use a fresh output outside input directories. The script verifies the candidate
@@ -88,6 +95,6 @@ artifacts. The installed README and THIRD-PARTY.txt point at the same release pa
    and installation behavior are unchanged. Use targeted
    [VM checks](private-installer.md#acceptance-on-a-clean-vm) for installation-related
    changes, reported installation failures or newly supported Windows environments.
-4. Finalize the [release note draft](releases/v0.1.0-alpha.1.md) and asset links,
+4. Finalize the [release note draft](releases/v0.1.0-alpha.2.md) and asset links,
    then create the prerelease/tag and upload the prepared release files.
    The build and materials scripts do not publish releases.

@@ -1,4 +1,4 @@
-Matching Java materials for StreamBridge 0.1.0-alpha.1
+Matching Java materials for StreamBridge 0.1.0-alpha.2
 
 Runtime input: Eclipse Temurin 21.0.13+9, Windows x64 HotSpot JDK ZIP
 https://github.com/adoptium/temurin21-binaries/releases/tag/jdk-21.0.13%2B9

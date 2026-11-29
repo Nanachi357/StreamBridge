@@ -7,6 +7,8 @@ browser and saving supported HLS video as MP4. Created and maintained by
 **Experimental alpha.** See [Releases](https://github.com/Nanachi357/StreamBridge/releases)
 for published Windows installers and their matching source materials. Until a
 release is listed, use the development instructions below.
+The next candidate is [v0.1.0-alpha.2](docs/releases/v0.1.0-alpha.2.md); it is not
+published by the source changes alone.
 Use only content you own or are authorized to save. DRM, authentication,
 paywalls, CAPTCHA and access-control bypasses are outside the project scope.
 
@@ -168,8 +170,10 @@ Google Chrome or Microsoft Edge, and FFmpeg/FFprobe are external prerequisites. 
 `backend/packaging/tools.example.properties` to
 `%LOCALAPPDATA%/StreamBridge/pilot-launcher/tools.properties` and edit it.
 Explicit environment variables take precedence. This is an unsigned developer
-app-image, **not the planned self-contained alpha installer**. The numeric Windows
-version is currently `0.1.0`; Gradle's development version is `0.1.0-SNAPSHOT`.
+app-image, **not the self-contained alpha installer**. Its default numeric Windows
+version is `0.1.0`; Gradle's development version is `0.1.0-SNAPSHOT`. The
+[alpha.2 packaging profile](docs/alpha-release.md) selects `0.1.0-alpha.2` for the
+JAR/release and `0.1.1` for both the Windows app-image and installer.
 
 A separate [private installer workflow](docs/private-installer.md) bundles Java
 and the owned FFmpeg runtime in a per-user EXE installer. **Installed Chrome or Edge Stable
@@ -177,9 +181,9 @@ is the only browser prerequisite.** Discovery uses a temporary profile, never
 the user's normal browser profile. A missing selected browser or a failed protected launch produces
 an error; there is no fallback download or launch without the sandbox.
 
-The installer verifies its embedded payload. Clean-Windows acceptance must be
-repeated for the new Edge-based artifact before publication. A successful test of
-an older artifact does not qualify this one.
+Each release verifies its embedded payload and extracted application startup.
+Reuse installation evidence when the installation contract is unchanged; see the
+[release acceptance boundary](docs/alpha-release.md#exact-artifact-acceptance-before-publication).
 
 The [alpha candidate packaging procedure](docs/alpha-release.md) prepares the
 public installation identity and companion source/material files locally. It does

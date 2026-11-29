@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string]$WixDirectory,
     [Parameter(Mandatory)][string]$WorkDirectory,
     [ValidateSet('StreamBridge Private Alpha','StreamBridge App')][string]$InstallDirectory = 'StreamBridge Private Alpha',
-    [string]$ExpectedUpgradeCode = ''
+    [string]$ExpectedUpgradeCode = '',
+    [string]$ExpectedVersion = '0.1.0'
 )
 $ErrorActionPreference = 'Stop'
 # For our freshly built installer, not an arbitrary hostile MSI. Data-file loading
@@ -52,13 +53,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect embedded installer.' }
 [xml]$xml = Get-Content -LiteralPath "$work/installer.wxs" -Raw
 $ns = [Xml.XmlNamespaceManager]::new($xml.NameTable)
 $ns.AddNamespace('w','http://schemas.microsoft.com/wix/2006/wi')
-$package = $xml.SelectSingleNode('/w:Wix/w:Product/w:Package',$ns)
-if ($package.InstallPrivileges -ne 'limited') { throw 'Installer requires elevated privileges.' }
+& "$PSScriptRoot/Assert-InstallerIdentity.ps1" -Document $xml -InstallDirectory $InstallDirectory -ExpectedUpgradeCode $ExpectedUpgradeCode -ExpectedVersion $ExpectedVersion
 $install = $xml.SelectSingleNode('//w:Directory[@Id="INSTALLDIR"]',$ns)
-if ($null -eq $install -or $install.ParentNode.Id -ne 'LocalAppDataFolder' -or $install.Name -ne $InstallDirectory) { throw 'Unexpected installation directory.' }
-$product = $xml.SelectSingleNode('/w:Wix/w:Product',$ns)
-if ($ExpectedUpgradeCode -and [guid]$product.UpgradeCode -ne [guid]$ExpectedUpgradeCode) { throw 'Unexpected upgrade identity.' }
-if ($product.Version -ne '0.1.0' -or $product.Manufacturer -ne 'Vladyslav Ponomarenko') { throw 'Unexpected product identity.' }
 $expected = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
 foreach ($entry in (Get-Content -LiteralPath $ImageManifest -Raw | ConvertFrom-Json).files) { $expected.Add($entry.path,$entry) }
 if (!$expected.Remove('app/.jpackage.xml')) { throw 'Missing jpackage image metadata.' }

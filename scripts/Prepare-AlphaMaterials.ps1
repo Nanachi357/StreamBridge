@@ -21,7 +21,8 @@ foreach ($inputPath in @($candidate,$media,$java)) {
 $record = Get-Content -LiteralPath "$candidate/build-record.json" -Raw | ConvertFrom-Json
 $profile = & "$PSScriptRoot/Get-InstallerProfile.ps1" -Profile AlphaCandidate
 if ($record.release -ne $profile.label -or $record.installer -ne $profile.asset -or
-    $record.upgrade_code -ne $profile.upgradeCode -or $record.install_directory -ne $profile.directory) { throw 'Not an alpha candidate.' }
+    $record.upgrade_code -ne $profile.upgradeCode -or $record.install_directory -ne $profile.directory -or
+    $record.windows_version -ne $profile.version) { throw 'Not an alpha candidate.' }
 if ((Get-FileHash -LiteralPath "$candidate/$($profile.asset)").Hash -ne $record.sha256 -or
     (Get-FileHash -LiteralPath "$candidate/payload-manifest.json").Hash -ne $record.payload_manifest_sha256) { throw 'Candidate changed after verification.' }
 if ((Get-FileHash -LiteralPath "$repo/backend/build.gradle.kts").Hash -ne $record.runtime_recipe_sha256) { throw 'Runtime recipe changed since candidate build.' }
@@ -44,8 +45,8 @@ $javaNames = @('OpenJDK21U-jdk-sources_21.0.13_9.tar.gz','temurin-build-1cf43d7.
 foreach ($name in $javaNames) { Copy-Item -LiteralPath "$java/$name" -Destination "$output/java/$name" }
 Copy-Item -LiteralPath "$repo/backend/packaging/JAVA-MATERIALS.txt" -Destination "$output/java/README.txt"
 Copy-Item -LiteralPath "$repo/backend/build.gradle.kts" -Destination "$output/java/streambridge-build.gradle.kts"
-[IO.Compression.ZipFile]::CreateFromDirectory("$output/java", "$assets/StreamBridge-0.1.0-alpha.1-java-materials.zip", [IO.Compression.CompressionLevel]::Optimal, $false)
-[IO.Compression.ZipFile]::CreateFromDirectory($media, "$assets/StreamBridge-0.1.0-alpha.1-ffmpeg-materials.zip", [IO.Compression.CompressionLevel]::Optimal, $false)
+[IO.Compression.ZipFile]::CreateFromDirectory("$output/java", "$assets/$($profile.javaMaterials)", [IO.Compression.CompressionLevel]::Optimal, $false)
+[IO.Compression.ZipFile]::CreateFromDirectory($media, "$assets/$($profile.ffmpegMaterials)", [IO.Compression.CompressionLevel]::Optimal, $false)
 # Explicitly map the installer bytes to the runtime bytes/materials, not just a
 # version string. Embedded payload verification occurred during candidate build.
 $payload = Get-Content -LiteralPath "$candidate/payload-manifest.json" -Raw | ConvertFrom-Json

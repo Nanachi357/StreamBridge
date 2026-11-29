@@ -11,6 +11,7 @@ plugins {
 
 group = "dev.streambridge"
 version = providers.gradleProperty("releaseVersion").orElse("0.1.0-SNAPSHOT").get()
+val windowsAppVersion = providers.gradleProperty("windowsVersion").orElse("0.1.0").get()
 
 // Keep the Jackson 3.1 family aligned, including security fixes after Boot's BOM.
 extra["jackson-bom.version"] = "3.1.8"
@@ -281,7 +282,7 @@ tasks.register<Exec>("packageWindowsApp") {
         val jdk = packageJdk.get().metadata.installationPath.asFile
         commandLine(
             jdk.resolve("bin/jpackage.exe").absolutePath,
-            "--type", "app-image", "--name", "StreamBridge", "--app-version", "0.1.0",
+            "--type", "app-image", "--name", "StreamBridge", "--app-version", windowsAppVersion,
             "--vendor", "Vladyslav Ponomarenko", "--description", "Local StreamBridge pilot",
             "--input", layout.buildDirectory.dir("pilot-input").get().asFile.absolutePath,
             "--dest", destination.get().asFile.absolutePath,

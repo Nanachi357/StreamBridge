@@ -1,5 +1,5 @@
 {
-  "purpose": "Exact alpha.1 runtime libraries corresponding to THIRD-PARTY.txt; update together on dependency changes",
+  "purpose": "Exact runtime libraries corresponding to THIRD-PARTY.txt; update together on dependency changes",
   "files": [
     {
       "path": "driver-1.64.0.jar",

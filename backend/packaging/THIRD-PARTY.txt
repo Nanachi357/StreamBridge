@@ -1,4 +1,4 @@
-StreamBridge alpha.1 third-party materials
+StreamBridge alpha.2 third-party materials
 
 StreamBridge's MIT license does not replace any component license. Original
 copyrights and notices remain in the delivered binaries and archives. This file
@@ -46,11 +46,11 @@ archive is supplied with the release for installer code/resources under MS-RL.
 Upstream tag wix3141rtm is commit b40e9a32c24033e11b77baf2c91a704382f898ed.
 Development-only
 Spring/JUnit/Mockito, the full FFmpeg fixture generator and build tools are not
-application dependencies. Microsoft Edge is an external prerequisite, not part
-of this distribution; no Edge binaries or browser sources are redistributed.
+application dependencies. Google Chrome or Microsoft Edge is an external
+prerequisite, not part of this distribution; no browser binaries or sources are redistributed.
 
 Matching material assets and checksums are listed beside this installer at:
-https://github.com/Nanachi357/StreamBridge/releases/tag/v0.1.0-alpha.1
+https://github.com/Nanachi357/StreamBridge/releases/tag/v0.1.0-alpha.2
 Until that release is published, these are local candidate materials only.
 Retain source/material assets for as long as the matching binary is offered;
 temporary CI artifact links are not the source-delivery route.

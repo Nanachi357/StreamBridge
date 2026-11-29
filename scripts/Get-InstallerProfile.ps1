@@ -9,10 +9,14 @@ if ($Profile -eq 'Private') {
         asset='StreamBridge-0.1.0.exe'; version='0.1.0'; label='private'
     }
 } else {
+    $releaseVersion = '0.1.0-alpha.2'
     [pscustomobject]@{
         directory='StreamBridge App'; menu='StreamBridge'; upgradeCode='b546a5b2-8dc5-46da-8919-8a2276425785'
-        output='alpha-candidate'; description='StreamBridge 0.1.0-alpha.1'
+        output='alpha-candidate'; description="StreamBridge $releaseVersion"
         readme='ALPHA-INSTALLER.txt'; purpose='ALPHA CANDIDATE - PUBLICATION NOT APPROVED'
-        asset='StreamBridge-0.1.0-alpha.1-windows-x64.exe'; version='0.1.0'; label='v0.1.0-alpha.1'
+        asset="StreamBridge-$releaseVersion-windows-x64.exe"; version='0.1.1'; label="v$releaseVersion"
+        releaseVersion=$releaseVersion
+        javaMaterials="StreamBridge-$releaseVersion-java-materials.zip"
+        ffmpegMaterials="StreamBridge-$releaseVersion-ffmpeg-materials.zip"
     }
 }
