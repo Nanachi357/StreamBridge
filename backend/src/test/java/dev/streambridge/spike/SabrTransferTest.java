@@ -92,4 +92,18 @@ class SabrTransferTest {
         var mixed=concat(policy(),part(52,new byte[0]),part(58,number(1,3)));
         assertEquals("SABR_SERVER_REFUSED",assertThrows(SabrWire.Rejected.class,()->SabrWire.read(mixed,null)).getMessage());
     }
+
+    @Test void earlyRefusalSurvivesLateResponsesUntilNavigation() {
+        var catalog = new HlsCandidateCatalog(s -> "fixture");
+        String url = "https://fixture.example/refused";
+        assertThrows(SabrWire.Rejected.class, () -> catalog.observeSabr(url, "", "", part(44, new byte[0])));
+        assertTrue(catalog.versionedSnapshot().serverRefusalObserved());
+        long revision = catalog.revision();
+        assertEquals("SABR_SERVER_REFUSED", assertThrows(SabrWire.Rejected.class,
+                () -> catalog.observeSabr(url, "", "", policy())).getMessage());
+        assertEquals(revision, catalog.revision());
+        assertTrue(catalog.snapshot().isEmpty());
+        catalog.clear();
+        assertFalse(catalog.versionedSnapshot().serverRefusalObserved());
+    }
 }

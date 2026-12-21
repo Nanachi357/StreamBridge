@@ -14,6 +14,7 @@ import java.util.function.Predicate;
 final class RealHlsSampleProbe {
     enum Result { SUCCESS, CANCELLED, FAILED }
     static void run(HlsTransferPlan plan, Path reportDirectory, Consumer<String> log) {
+        if (plan.sabr() != null) { log.accept("SAMPLE_UNAVAILABLE SABR"); return; }
         run(plan, reportDirectory, log, false, 0, review -> false);
     }
     static Result runFull(HlsTransferPlan plan, Path reportDirectory, Consumer<String> log,

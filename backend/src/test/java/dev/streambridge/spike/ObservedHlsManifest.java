@@ -7,7 +7,7 @@ import java.util.*;
 /** Metadata-only HLS subset. Never fetches URLs, keys or segments; not a download authorization. */
 record ObservedHlsManifest(Kind kind, List<Variant> variants, List<Audio> audio,
                            int segmentCount, boolean keyTagObserved, BigDecimal durationSeconds) {
-    enum Kind { MASTER, MEDIA }
+    enum Kind { MASTER, MEDIA, SABR }
     record Variant(URI uri, long bandwidth, Integer width, Integer height, String audioGroup) {
         String resolution() { return width == null ? "unknown" : width + "x" + height; }
         @Override public String toString() { return "Variant[" + resolution() + ", URI omitted]"; }

@@ -4,7 +4,8 @@ import java.net.URI;
 import java.util.*;
 
 /** Non-executable draft: observed playlist structure is NOT network or track validation. */
-record HlsTransferPlan(HlsCandidateCatalog.Choice choice, List<Input> inputs) {
+record HlsTransferPlan(HlsCandidateCatalog.Choice choice, List<Input> inputs, SabrWire.Format sabr) {
+    HlsTransferPlan(HlsCandidateCatalog.Choice choice, List<Input> inputs) { this(choice, inputs, null); }
     enum Role { SELECTED_VARIANT, SEPARATE_AUDIO }
     enum Stage { NEEDS_PLAYLISTS, NEEDS_PREFLIGHT }
     enum RequiredCheck { NETWORK_POLICY_AND_ACCESS, ACTUAL_TRACKS_AND_MAPPING, OUTPUT_AND_CONTAINER, TRANSFER_LIMITS }
@@ -22,6 +23,8 @@ record HlsTransferPlan(HlsCandidateCatalog.Choice choice, List<Input> inputs) {
     static HlsTransferPlan build(HlsCandidateCatalog catalog, HlsCandidateCatalog.Choice choice) {
         if (choice == null) throw new IllegalArgumentException("NO_SELECTION");
         if (!catalog.isCurrent(choice)) throw new IllegalArgumentException("STALE_OR_INVALID_SELECTION");
+        var sabr = catalog.sabr(choice);
+        if (sabr != null) return new HlsTransferPlan(choice, List.of(), sabr);
         var inputs = new ArrayList<Input>();
         inputs.add(input(catalog, Role.SELECTED_VARIANT, choice.media()));
         if (choice.audioSource() == HlsCandidateCatalog.AudioSource.SEPARATE_PLAYLIST) {

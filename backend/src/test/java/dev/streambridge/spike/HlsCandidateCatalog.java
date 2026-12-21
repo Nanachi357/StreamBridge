@@ -28,11 +28,11 @@ final class HlsCandidateCatalog {
     }
     record CandidateView(String id, String resource, ObservedHlsManifest.Kind kind, List<String> frames,
                          List<VariantView> variants, int segmentCount, boolean keyTagObserved, boolean metadataUsable,
-                         List<PlayerView> players, BigDecimal durationSeconds, long selectionRevision) {
+                         boolean serverRefused, List<PlayerView> players, BigDecimal durationSeconds, long selectionRevision) {
         CandidateView { frames = List.copyOf(frames); variants = List.copyOf(variants); players = List.copyOf(players); }
     }
     record Snapshot(long revision, List<CandidateView> candidates, long evictedManifests,
-                    String pinnedCandidateId, String pinNotice) {
+                    String pinnedCandidateId, String pinNotice, boolean serverRefusalObserved) {
         Snapshot { candidates = List.copyOf(candidates); }
     }
     record Choice(long revision, String candidateId, String variantId, String audioId,
@@ -48,6 +48,7 @@ final class HlsCandidateCatalog {
         final Set<String> frames = new LinkedHashSet<>();
         final Set<PlayerView> players = new LinkedHashSet<>();
         ObservedHlsManifest manifest;
+        SabrWire.Format sabr;
         String mediaBody;
         boolean keyEverObserved;
         boolean observedAsChild;
@@ -59,9 +60,10 @@ final class HlsCandidateCatalog {
         Entry(String id) { this.id = id; }
     }
     // A standalone selection identifies the observed segment list as well as its URL.
-    private record SelectionState(ObservedHlsManifest manifest, boolean usable, boolean protectedMedia, String standaloneBody) { }
+    private record SelectionState(ObservedHlsManifest manifest, boolean usable, boolean protectedMedia, String standaloneBody, SabrWire.Format sabr) { }
     // Identity is the exact observed URL, NOT its short display hash. URLs never leave via a view.
     private final Map<String, Entry> entries = new LinkedHashMap<>();
+    private final LinkedHashSet<String> refusedSabrUrls = new LinkedHashSet<>();
     private final Function<String, String> redact;
     private long revision;
     private long nextId, observationSequence, evictedManifests;
@@ -75,6 +77,11 @@ final class HlsCandidateCatalog {
     }
 
     String observe(String url, String frameUrl, String frameId, String body) {
+        checkRefused(url);
+        if (entries.containsKey(url) && entries.get(url).sabr != null) {
+            rejectSabr(url);
+            throw new IllegalArgumentException("Source protocol changed");
+        }
         ObservedHlsManifest parsed;
         try {
             parsed = ObservedHlsManifest.parse(URI.create(url), body);
@@ -128,9 +135,84 @@ final class HlsCandidateCatalog {
         return entry.id;
     }
 
-    Snapshot versionedSnapshot() { return new Snapshot(revision, snapshot(), evictedManifests, pinnedCandidateId, pinNotice); }
+    String observeSabr(String url, String frame, String playerId, byte[] bytes) {
+        checkRefused(url);
+        Entry entry = entries.get(url);
+        SabrWire.Format format;
+        try {
+            if (entry != null && (entry.sabr == null || !entry.lastParseValid)) {
+                SabrWire.checkForRefusal(bytes);
+                throw new IllegalArgumentException("SOURCE_CHANGED");
+            }
+            var reply = SabrWire.read(bytes, entry == null ? null : entry.sabr);
+            for (var segment : reply.segments()) SabrMp4.check(segment.bytes(), segment.init());
+            format = reply.format();
+        }
+        catch (SabrWire.Rejected failure) {
+            // Playwright body reads can dispatch later segment callbacks before the initialization reply.
+            if (entry == null && failure.getMessage().equals("SABR_METADATA_PENDING")) return "";
+            if ("SABR_SERVER_REFUSED".equals(failure.getMessage())) refuseSabr(url);
+            else rejectSabr(url);
+            throw failure;
+        }
+        boolean changed = entry == null;
+        if (entry == null) {
+            if (entries.size() >= RETAINED_MANIFESTS) evictOldest();
+            entry = new Entry("C" + (++nextId));
+            entry.sabr = format;
+            entry.manifest = new ObservedHlsManifest(ObservedHlsManifest.Kind.SABR, List.of(), List.of(),
+                    format.segments(), false, BigDecimal.valueOf(format.durationMs(), 3));
+            entries.put(url, entry);
+        }
+        String resource = redact.apply(frame);
+        if (entry.frames.size() < 8) changed |= entry.frames.add(resource);
+        if (entry.players.size() < 8) changed |= entry.players.add(new PlayerView(playerId, resource));
+        entry.lastSeen = ++observationSequence;
+        if (changed) {
+            revision++;
+            while (!entries.isEmpty() && UiProtocol.json(versionedSnapshot()).length() > SNAPSHOT_CHARACTERS) evictOldest();
+        }
+        return entry.id;
+    }
+
+    private void checkRefused(String url) {
+        if (refusedSabrUrls.contains(url)) throw new SabrWire.Rejected("SABR_SERVER_REFUSED");
+    }
+
+    void refuseSabr(String url) {
+        if (refusedSabrUrls.add(url)) {
+            if (refusedSabrUrls.size() > RETAINED_MANIFESTS) refusedSabrUrls.removeFirst();
+            revision++;
+        }
+        invalidateSource(url);
+    }
+
+    boolean knownSabr(String url) {
+        Entry entry = entries.get(url);
+        return entry != null && entry.sabr != null;
+    }
+
+    void rejectSabr(String url) {
+        if (knownSabr(url)) invalidateSource(url);
+    }
+
+    private void invalidateSource(String url) {
+        Entry entry = entries.get(url);
+        if (entry != null && entry.lastParseValid) {
+            entry.lastParseValid = false;
+            if (entry.id.equals(pinnedCandidateId)) pinnedCandidateId = "";
+            revision++;
+        }
+    }
+
+    SabrWire.Format sabr(Choice choice) {
+        Entry entry = entries.get(choice.media().toString());
+        return entry != null && entry.id.equals(choice.candidateId()) ? entry.sabr : null;
+    }
+
+    Snapshot versionedSnapshot() { return new Snapshot(revision, snapshot(), evictedManifests, pinnedCandidateId, pinNotice, !refusedSabrUrls.isEmpty()); }
     long revision() { return revision; }
-    void clear() { entries.clear();evictedManifests=0;pinnedCandidateId="";pinNotice="";revision++; }
+    void clear() { entries.clear();refusedSabrUrls.clear();evictedManifests=0;pinnedCandidateId="";pinNotice="";revision++; }
 
     void pin(long sourceRevision, String candidateId) {
         if(candidateId.isEmpty()) { pinnedCandidateId="";pinNotice="";revision++;return; }
@@ -200,7 +282,7 @@ final class HlsCandidateCatalog {
                 .orElseThrow(() -> new IllegalArgumentException("UNKNOWN_VARIANT"));
         var item = entries.entrySet().stream().filter(e -> e.getValue().id.equals(candidateId)).findFirst().orElseThrow();
         var manifest = item.getValue().manifest;
-        if (manifest.kind() == ObservedHlsManifest.Kind.MEDIA) {
+        if (item.getValue().sabr != null || manifest.kind() == ObservedHlsManifest.Kind.MEDIA) {
             if (!"unknown".equals(audioId)) throw new IllegalArgumentException("AUDIO_UNKNOWN");
             URI playlist = URI.create(item.getKey());
             return new Choice(revision, candidateId, variantId, audioId, playlist, playlist, null, AudioSource.UNKNOWN, "unknown");
@@ -244,6 +326,8 @@ final class HlsCandidateCatalog {
             // Arrival order must not turn each child playlist into another independent video.
             if (manifest.kind() == ObservedHlsManifest.Kind.MEDIA && entry.observedAsChild) return;
             var variants = new ArrayList<VariantView>();
+            if (entry.sabr != null && entry.lastParseValid)
+                variants.add(new VariantView("V1", "unknown", 0, true, List.of(), manifest.durationSeconds(), PlaylistStatus.NOT_REQUIRED));
             if (manifest.kind() == ObservedHlsManifest.Kind.MEDIA && entry.playlistStatus == PlaylistStatus.VOD_METADATA_VALID) {
                 variants.add(new VariantView("V1", "unknown", 0, true, List.of(), manifest.durationSeconds(), entry.playlistStatus));
             }
@@ -268,10 +352,10 @@ final class HlsCandidateCatalog {
             boolean usable=entry.lastParseValid
                     && manifest.variants().stream().noneMatch(v -> parseRejected(v.uri()))
                     && manifest.audio().stream().noneMatch(a -> a.uri() != null && parseRejected(a.uri()));
-            var selectionState=new SelectionState(manifest,usable,protectedMedia,entry.mediaBody);
+            var selectionState=new SelectionState(manifest,usable,protectedMedia,entry.mediaBody, entry.sabr);
             if(!selectionState.equals(entry.selectionState)) { entry.selectionState=selectionState;entry.selectionRevision=++nextSelectionRevision; }
             result.add(new CandidateView(entry.id, redact.apply(url), manifest.kind(), List.copyOf(entry.frames),
-                    variants, manifest.segmentCount(), protectedMedia, usable,
+                    variants, manifest.segmentCount(), protectedMedia, usable, refusedSabrUrls.contains(url),
                     List.copyOf(entry.players), entry.lastParseValid ? manifest.durationSeconds() : null,entry.selectionRevision));
         });
         return List.copyOf(result);
@@ -286,6 +370,12 @@ final class HlsCandidateCatalog {
                     || root.players.stream().noneMatch(p -> p.id().equals(player))) continue;
             boolean direct = item.getKey().equals(source);
             boolean matched = direct;
+            if (root.sabr != null) {
+                if (Math.abs(seconds - root.sabr.durationMs() / 1000.0) <= 1
+                        && (direct || source.startsWith("blob:") && requests.contains(item.getKey())))
+                    result.add(root.id);
+                continue;
+            }
             if (root.manifest.kind() == ObservedHlsManifest.Kind.MEDIA) {
                 if (root.observedAsChild || root.playlistStatus != PlaylistStatus.VOD_METADATA_VALID) continue;
                 matched = matchesPlayback(URI.create(item.getKey()), root, source, requests, seconds);
