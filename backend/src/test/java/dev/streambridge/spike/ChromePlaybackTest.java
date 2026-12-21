@@ -116,7 +116,7 @@ class ChromePlaybackTest {
         Files.writeString(job.resolve("part-1"),"temporary fragment");
         Files.writeString(output.resolve("video.mp4"),"existing");
         Path saved = ChromePlayback.publishVerified(job,Files.writeString(job.resolve("video.mp4"),"completed"),output);
-        assertEquals(output.resolve("video (1).mp4"),saved);
+        assertEquals(output.toRealPath().resolve("video (1).mp4"),saved);
         assertEquals("completed",Files.readString(saved));
         assertEquals("existing",Files.readString(output.resolve("video.mp4")));
         assertFalse(Files.exists(job));
