@@ -14,11 +14,16 @@ final class PlaybackResponses {
     private static final int MAX_BUFFERED = 64 * 1024 * 1024;
     private final Map<Long, ByteArrayOutputStream> responses = new HashMap<>();
     private final LongConsumer progress;
+    private final PlaybackSeek seek;
     private int buffered;
     private int headersType, bytesType, aliveType, urlRequestSource;
 
     PlaybackResponses() { this(bytes -> {}); }
-    PlaybackResponses(LongConsumer progress) { this.progress = progress; }
+    PlaybackResponses(LongConsumer progress) { this(progress, null); }
+    PlaybackResponses(LongConsumer progress, PlaybackSeek seek) {
+        this.progress = progress;
+        this.seek = seek;
+    }
 
     void read(InputStream input, PlayedFragments fragments) throws IOException {
         var reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8), 65536);
@@ -88,6 +93,7 @@ final class PlaybackResponses {
         if (id <= 0 || source.path("type").asInt(-1) != urlRequestSource) return false;
         if (type == headersType) {
             headers(id, event.path("params").path("headers"));
+            if (seek != null && !responses.isEmpty()) seek.busy();
             return false;
         }
         var response = responses.get(id);
@@ -101,9 +107,10 @@ final class PlaybackResponses {
         buffered -= response.size();
         if (response.size() == 0) return false;
         long previous = fragments.bytes();
-        fragments.acceptResponse(response.toByteArray());
+        boolean intact = fragments.acceptResponse(response.toByteArray());
         if (fragments.bytes() == previous) return false;
         progress.accept(fragments.bytes());
+        if (seek != null && intact && responses.isEmpty()) seek.advance();
         return true;
     }
 

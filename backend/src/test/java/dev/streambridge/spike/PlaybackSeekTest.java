@@ -11,6 +11,57 @@ import static dev.streambridge.spike.SabrTransferTest.*;
 class PlaybackSeekTest {
     @TempDir Path root;
 
+    private static PlayedFragments.Part piece(boolean video, long start, long duration) {
+        var format = new PlayedFragments.Format(video ? "1" : "2", video ? "video/mp4" : "audio/webm", 300_000);
+        return new PlayedFragments.Part(format, start, duration, Path.of("piece"));
+    }
+
+    @Test void waitsForBothTracksAndNeverSkipsAnUnfilledGap() {
+        var seek = new PlaybackSeek(null);
+        seek.record(piece(true, 0, 60_000), 0);
+        seek.readyAt(3000);
+        assertEquals(0, seek.goal(3010, 0, 300_000));
+        seek.record(piece(false, 0, 10_000), 3000);
+        seek.record(piece(false, 10_002, 40_000), 3000);
+        assertEquals(0, seek.goal(3020, 0, 300_000));
+        seek.record(piece(false, 10_000, 2), 3030);
+        assertEquals(42_202, seek.goal(3040, 0, 300_000));
+        assertEquals(0, seek.goal(3050, 0, 300_000));
+    }
+
+    @Test void noSeekDuringActiveRequestOrAfterStaleSignalOrOnUnrelatedSlider() {
+        var seek = new PlaybackSeek(null);
+        for (boolean video : List.of(true, false)) seek.record(piece(video, 0, 60_000), 0);
+        seek.readyAt(2000);
+        assertEquals(0, seek.goal(2050, 2000, 300_000));
+        seek.readyAt(3000);
+        assertEquals(0, seek.goal(3010, 2000, 100_000));
+        assertEquals(0, seek.goal(3191, 2000, 300_000));
+        seek.readyAt(3300);
+        seek.busy();
+        assertEquals(0, seek.goal(3310, 2000, 300_000));
+        seek.readyAt(3500);
+        assertEquals(0, seek.goal(3550, 55_000, 300_000));
+        assertEquals(52_200, seek.goal(3560, 2000, 300_000));
+        seek.close();
+        for (boolean video : List.of(true, false)) seek.record(piece(video, 60_000, 60_000), 4000);
+        seek.readyAt(5000);
+        assertEquals(0, seek.goal(5050, 53_000, 300_000));
+    }
+
+    @Test void stopsSeekingWhenPlayerIgnoresRepeatedAttempts() {
+        var seek = new PlaybackSeek(null);
+        for (int i = 0; i < 6; i++) {
+            for (boolean video : List.of(true, false)) seek.record(piece(video, i * 20_000, 20_000), i * 1000);
+            seek.readyAt(3000 + i * 1000);
+            assertEquals(i < 3, seek.goal(3010 + i * 1000, 0, 300_000) > 0);
+        }
+        seek.readyAt(16_000);
+        assertEquals(0, seek.goal(16_010, 0, 300_000));
+        seek.readyAt(17_000);
+        assertTrue(seek.goal(17_050, 8000, 300_000) > 0);
+    }
+
     private static byte[] header(int offset, int start, int length) {
         return part(20, concat(number(1,7), field(2,text("own-video")), field(13,number(1,1)),
                 number(11,start), number(12,2000), number(14,length), number(17,offset)));

@@ -103,10 +103,11 @@ final class LocalUiSession implements AutoCloseable {
     synchronized void start(String url, DiscoveryBrowser browser) throws IOException {
         start(url,browser,launcher,false);
     }
-    synchronized void startPlayback(String url, String asset) throws IOException {
+    synchronized void startPlayback(String url, String asset, boolean accelerate) throws IOException {
         if(asset==null || !asset.matches("[A-Za-z0-9_-]{1,128}"))throw new IllegalArgumentException("INVALID_SOURCE_ID");
         start(url, DiscoveryBrowser.CHROME, (page, dir, browser) -> {
             var args = new ArrayList<>(List.of(page, asset, dir.toString(), "--ui"));
+            if (accelerate) args.add("--accelerate");
             return LauncherSettings.childJava(ChromePlayback.class, args.toArray(String[]::new))
                     .redirectErrorStream(true).start();
         }, true);
@@ -326,7 +327,8 @@ final class LocalUiSession implements AutoCloseable {
             } }
             case "progress" -> {
                 var raw = (Map<String, Object>) data;
-                progress = Map.of("completed", number(raw.get("completed")), "total", number(raw.get("total")), "bytes", number(raw.get("bytes")));
+                progress = Map.of("completed", number(raw.get("completed")), "total", number(raw.get("total")),
+                        "bytes", number(raw.get("bytes")), "seeks", number(raw.getOrDefault("seeks", 0)));
             }
             case "error" -> error = allowedCode(data);
             case "file" -> output = verifiedFile(Path.of((String) data));

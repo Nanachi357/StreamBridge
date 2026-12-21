@@ -59,6 +59,11 @@ paywalls, CAPTCHA and access-control bypasses are outside the project scope.
   StreamBridge reads Chrome events through a local pipe in memory and stages only media
   fragments for the confirmed ID. It saves an MP4 after receiving continuous video
   and audio tracks. Closing Chrome early or cancelling discards temporary media.
+  The optional **Прискорити завантаження перемотуванням** checkbox uses Windows
+  PowerShell and UI Automation to locate a playback slider in this Chrome window.
+  Keep the player visible. For videos over two minutes, StreamBridge can seek within
+  the already received portion of both tracks. If the slider is unavailable or the
+  player stops responding to seeks, playback can continue at normal speed.
   For compatible AV1 and Opus/AAC streams, FFmpeg decodes groups of fragments during
   collection. StreamBridge checks the selected sequence and compares ordered packet
   hashes with the final MP4. For incompatible groups it decodes the final file instead.

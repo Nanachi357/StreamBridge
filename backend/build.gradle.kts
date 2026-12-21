@@ -201,7 +201,7 @@ val verifyPilotJar = tasks.register("verifyPilotJar") {
         JarFile(pilotJar.get().archiveFile.get().asFile).use { jar ->
             val names = jar.entries().asSequence().map { it.name }.toSet()
             check(jar.manifest.mainAttributes.getValue("Main-Class") == "dev.streambridge.spike.LocalUiLauncher")
-            for (required in listOf("dev/streambridge/spike/LocalUiLauncher.class", "spike/ui/index.html", "spike/ui/app.js", "spike/ui/app.css")) {
+            for (required in listOf("dev/streambridge/spike/LocalUiLauncher.class", "spike/ui/index.html", "spike/ui/app.js", "spike/ui/app.css", "spike/launcher/playback-slider.ps1")) {
                 check(required in names) { "Missing pilot entry: $required" }
             }
             check(names.none { it.endsWith("Test.class") || it.contains("Test$") || it.contains("LocalUiWorkerFixture") }) {

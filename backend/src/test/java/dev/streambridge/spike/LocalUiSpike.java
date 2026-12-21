@@ -96,7 +96,8 @@ public final class LocalUiSpike implements AutoCloseable {
                     catch (IllegalArgumentException unsupported) { safeError(exchange,400,"UNSUPPORTED_BROWSER"); return; }
                     session.start(string(request,"url"), browser);
                 }
-                case "/api/chrome-playback" -> session.startPlayback(string(request,"url"),string(request,"asset"));
+                case "/api/chrome-playback" -> session.startPlayback(string(request,"url"),string(request,"asset"),
+                        Boolean.TRUE.equals(request.get("accelerate")));
                 case "/api/pin" -> session.pin(string(request,"id"),((Number)request.get("revision")).longValue(),string(request,"candidate"));
                 case "/api/prepare" -> session.prepare(string(request,"id"), ((Number)request.get("revision")).longValue(),
                         string(request,"candidate"), string(request,"variant"), string(request,"audio"));

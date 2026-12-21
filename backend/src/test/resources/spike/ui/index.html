@@ -8,6 +8,8 @@
     <form id="native-playback-form"><label for="native-source">Ідентифікатор відео</label>
       <input id="native-source" maxlength="128" required autocomplete="off" spellcheck="false">
       <p class="muted">Перевір ідентифікатор ролика з адреси вище. У відкритому Chrome запусти відео з початку. StreamBridge збере отримані плеєром доріжки SABR/UMP і збереже перевірений MP4 у вибрану папку.</p>
+      <label><input type="checkbox" id="native-accelerate"> Прискорити завантаження перемотуванням</label>
+      <p class="muted">Залиш плеєр видимим в окремому вікні Chrome. StreamBridge натискатиме повзунок у межах уже отриманого відео й звуку. Якщо повзунок недоступний, збір продовжиться у звичайному темпі.</p>
       <button id="native-start" type="submit" disabled>Відкрити Chrome та зберегти відео</button></form>
   </details>
   <p id="discovery-browser" class="muted" role="status"></p>

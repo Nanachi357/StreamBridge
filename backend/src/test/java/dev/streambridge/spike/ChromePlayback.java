@@ -11,16 +11,18 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Capture one playback in an isolated native browser profile with no debugging endpoint. */
 public final class ChromePlayback {
     public static void main(String[] args) {
-        boolean ui = args.length == 4 && args[3].equals("--ui");
-        if (!ui && args.length != 3) {
-            System.err.println("Usage: ChromePlayback <public page URL> <media asset ID> <existing output directory>");
+        boolean accelerate = args.length > 3 && args[args.length - 1].equals("--accelerate");
+        int count = args.length - (accelerate ? 1 : 0);
+        boolean ui = count == 4 && args[3].equals("--ui");
+        if (!ui && count != 3) {
+            System.err.println("Usage: ChromePlayback <public page URL> <media asset ID> <existing output directory> [--accelerate]");
             System.exit(2);
         }
         if (ui) listenForCancellation(Thread.currentThread());
         try {
             if (!System.getProperty("os.name").startsWith("Windows")) throw new IOException("PLAYBACK_REQUIRES_WINDOWS_CHROME");
             String tools = LauncherSettings.environment(LauncherSettings.file(), System.getenv()).get("STREAMBRIDGE_FFMPEG_DIR");
-            Path saved = save(URI.create(args[0]), args[1], Path.of(args[2]), Path.of(tools));
+            Path saved = save(URI.create(args[0]), args[1], Path.of(args[2]), Path.of(tools), accelerate);
             if (ui) {
                 UiProtocol.emit("file", saved.toString());
                 UiProtocol.emit("cleanupComplete", true);
@@ -62,7 +64,7 @@ public final class ChromePlayback {
         });
     }
 
-    static Path save(URI page, String asset, Path destination, Path tools) throws Exception {
+    static Path save(URI page, String asset, Path destination, Path tools, boolean accelerate) throws Exception {
         PublicWebPolicy.check(page);
         Path folder = OutputFiles.checkedDirectory(destination);
         Path root = Files.createTempDirectory(OutputFiles.workRoot(), "chrome-playback-");
@@ -79,14 +81,18 @@ public final class ChromePlayback {
                 PlayedFragments fragments;
                 assembly.checkContainers();
                 try (var gateway = new BrowserNetworkProxy(); var pipe = new PlaybackPipe()) {
-                    Process browser = openBrowser(page, root, gateway, pipe);
+                    Process browser = openBrowser(page, root, gateway, pipe, accelerate);
                     owner.set(browser);
-                    try {
-                        fragments = new PlayedFragments(asset, root, checks::add);
+                    try (var seek = accelerate ? new PlaybackSeek(browser) : null) {
+                        fragments = new PlayedFragments(asset, root, (part, init) -> {
+                            checks.add(part, init);
+                            if (seek != null) seek.add(part);
+                        });
                         pipe.connect(browser);
                         UiProtocol.emit("phase", "NATIVE_PLAYBACK");
                         var reader = new PlaybackResponses(bytes ->
-                                UiProtocol.emit("progress", Map.of("completed", 0, "total", 0, "bytes", bytes)));
+                                UiProtocol.emit("progress", seek == null ? Map.of("completed", 0, "total", 0, "bytes", bytes)
+                                    : seek.progress(bytes)), seek);
                         reader.read(pipe, fragments);
                     } finally {
                         stopBrowser(browser);
@@ -125,7 +131,7 @@ public final class ChromePlayback {
         });
     }
 
-    private static Process openBrowser(URI page, Path root, BrowserNetworkProxy gateway, PlaybackPipe pipe) throws IOException {
+    private static Process openBrowser(URI page, Path root, BrowserNetworkProxy gateway, PlaybackPipe pipe, boolean accelerate) throws IOException {
         var args = new ArrayList<>(List.of(chrome().toString(), "--user-data-dir=" + root.resolve("profile"), "--incognito",
                 "--disable-extensions", "--disable-sync", "--disable-background-mode", "--no-first-run",
                 "--no-default-browser-check", "--proxy-server=" + gateway.endpoint(), "--proxy-bypass-list=<-loopback>",
@@ -134,6 +140,7 @@ public final class ChromePlayback {
         if ("1".equals(System.getenv("STREAMBRIDGE_PLAYBACK_MUTED_TEST"))) {
             args.addAll(List.of("--mute-audio", "--autoplay-policy=no-user-gesture-required"));
         }
+        if (accelerate) args.add("--force-renderer-accessibility");
         args.add(page.toASCIIString());
         return new ProcessBuilder(args).redirectOutput(ProcessBuilder.Redirect.DISCARD)
                 .redirectError(ProcessBuilder.Redirect.DISCARD).start();

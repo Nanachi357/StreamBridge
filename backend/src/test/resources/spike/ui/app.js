@@ -149,6 +149,7 @@ function controls(){
  $('restart-search').disabled=$('start').disabled;
  $('selection-panel').hidden=!!state?.nativePlayback;
  $('native-start').disabled=$('start').disabled;
+ $('native-accelerate').disabled=$('start').disabled;
  $('native-source').disabled=$('start').disabled;
 }
 function transferProgress(){
@@ -161,7 +162,8 @@ function transferProgress(){
  if(measured)$('progress').value=100*p.completed/p.total;else $('progress').removeAttribute('value');
  $('progress').setAttribute('aria-label',phase==='FETCHING'?'Отримання сегментів':'Обробка відео: точний відсоток невідомий');
  if(phase==='NATIVE_PLAYBACK'){
-  $('numbers').textContent=p.bytes>0?`${online?'Отримано':'Останні дані'}: ${(p.bytes/1024/1024).toFixed(1)} MiB відео та звуку.`:'';
+  const coverage=p.total>0&&p.completed>=0?` Отримано обидві доріжки до ${durationLabel(p.completed/1000)} із ${durationLabel(p.total/1000)}. Команд перемотування: ${p.seeks||0}.`:'';
+  $('numbers').textContent=p.bytes>0?`${online?'Отримано':'Останні дані'}: ${(p.bytes/1024/1024).toFixed(1)} MiB відео та звуку.${coverage}`:'';
   return;
  }
  $('numbers').textContent=p.total>0?`${online?'Отримано':'Останні дані'}: ${p.completed} / ${p.total} сегментів · ${(p.bytes/1024/1024).toFixed(1)} MiB.${measured?' '+Math.floor(100*p.completed/p.total)+'% сегментів.':''}${state?.fileReady?'':' Це не відсоток готовності файла.'}`:'';
@@ -307,7 +309,7 @@ $('native-playback-form').addEventListener('submit',event=>{
   $('error').textContent='Введи ідентифікатор відео: до 128 латинських літер, цифр, дефісів і підкреслень.';
   return;
  }
- catalogRevision=-1;command('/api/chrome-playback',{url,asset});
+ catalogRevision=-1;command('/api/chrome-playback',{url,asset,accelerate:$('native-accelerate').checked===true});
 });
 $('start-form').addEventListener('submit',event=>{event.preventDefault();if(!state?.workerAlive){catalogRevision=-1;command('/api/start',{url:$('page-url').value.trim()});}});
  $('restart-search').addEventListener('click',()=>{if(!$('restart-search').disabled)$(state?.nativePlayback?'native-playback-form':'start-form').requestSubmit();});

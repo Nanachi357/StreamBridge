@@ -54,15 +54,20 @@ test('native playback takes a confirmed opaque id, reports received bytes and re
  page.value='https://media.example/watch?item=clip-27';page.events.input();assert.equal(id.value,'clip-27');
  page.value+='&page=2';page.events.input();assert.equal(id.value,'');
  id.value='clip-27';f.element('native-playback-form').requestSubmit();await tick();
- assert.deepEqual(JSON.parse(f.requests.at(-1).options.body),{url:page.value,asset:'clip-27'});
+ assert.deepEqual(JSON.parse(f.requests.at(-1).options.body),{url:page.value,asset:'clip-27',accelerate:false});
  assert.equal(f.requests.at(-1).url,'/api/chrome-playback');
  Object.assign(f.state,{nativePlayback:true,workerAlive:true,status:'RUNNING',phase:'NATIVE_PLAYBACK',progress:{bytes:2097152}});f.emit();
  assert.equal(f.element('selection-panel').hidden,true);assert.equal(f.element('native-start').disabled,true);
  assert.match(f.element('numbers').textContent,/2.0 MiB/);
+ assert.equal(f.element('native-accelerate').disabled,true);
+ f.state.progress={bytes:2097152,completed:67000,total:600000,seeks:3};f.emit();
+ assert.match(f.element('numbers').textContent,/01:07 із 10:00.*перемотування: 3/);
  Object.assign(f.state,{workerAlive:false,status:'FAILED',phase:'FINISHED'});f.emit();
  id.value='bad/id';f.element('restart-search').events.click();await tick();assert.match(f.element('error').textContent,/ідентифікатор/);
+ f.element('native-accelerate').checked=true;
  id.value='clip-27';f.element('restart-search').events.click();await tick();
  assert.equal(f.requests.filter(r=>r.url==='/api/chrome-playback').length,2);
+ assert.equal(JSON.parse(f.requests.at(-1).options.body).accelerate,true);
 });
 
 test('segment percentage never claims the completed file; later stages are indeterminate',async()=>{
