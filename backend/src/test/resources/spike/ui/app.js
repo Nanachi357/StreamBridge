@@ -30,6 +30,7 @@ function resolution(v){return v.resolution&&v.resolution!=='unknown'?v.resolutio
 function audioLabel(a){return `${a.name?`${a.name} · `:''}${a.language&&a.language!=='und'?a.language:'Мова невідома'} · ${a.source==='IN_BAND_DECLARED'?'у відео':'окрема доріжка'}`;}
 function durationLabel(seconds){const n=Math.round(seconds);return `${Math.floor(n/3600)?Math.floor(n/3600)+':':''}${String(Math.floor(n/60)%60).padStart(2,'0')}:${String(n%60).padStart(2,'0')}`;}
 function sourceDuration(c){
+ if(c.kind==='SABR')return durationLabel(c.durationSeconds)+' · за даними сервера';
  if(c.kind==='MEDIA'&&Number.isFinite(c.durationSeconds)&&c.durationSeconds>0)return durationLabel(c.durationSeconds)+' · за плейлистом';
  const known=c.variants.filter(v=>Number.isFinite(v.durationSeconds)&&v.durationSeconds>0);
  if(!c.variants.length&&Number.isFinite(c.durationSeconds)&&c.durationSeconds>0)return durationLabel(c.durationSeconds)+' · за плейлистом';
@@ -49,7 +50,9 @@ function combinationState(v,a){
 function variantStates(v){return v.audio?.length?v.audio.map(a=>combinationState(v,a)):[combinationState(v)];}
 function sourceAvailability(c){
  if(c.keyTagObserved)return {title:'Захищений потік',detail:'Помічено шифрування. Це джерело не підтримується; обери інше.',blocked:true};
+ if(c.serverRefused)return {title:'Сервер відхилив запит',detail:'Це джерело недоступне. Можна обрати інше джерело зі списку.',blocked:true};
  if(c.metadataUsable===false)return {title:'Помилка метаданих',detail:'Останні дані джерела або його доріжки некоректні. Вибір недоступний до коректного оновлення; повтори дію в плеєрі або обери інше джерело.',blocked:true};
+ if(c.kind==='SABR')return {title:'Відео SABR',detail:'Якість відповідає джерелу плеєра. Відео та звук перевіряються під час завантаження.'};
  if(c.kind==='MEDIA'){
   const supported=c.variants.length===1&&c.variants[0].playlistStatus==='VOD_METADATA_VALID';
   return supported
@@ -69,6 +72,7 @@ function selectionHelp(v,pinned){
  else if(!selectedCandidateId)el.textContent='Обери доступне джерело в картках вище.';
  else if(!pinned)el.textContent='Спочатку повтори закріплення джерела кнопкою вище.';
  else if(!v)el.textContent='Обери якість відео.';
+ else if(choices.find(c=>c.id===selectedCandidateId)?.kind==='SABR')el.textContent='Обрано версію з плеєра. Натисни «Перевірити вибір», щоб переглянути тривалість і підтвердити завантаження.';
  else if(v.audio.length&&!$('audio').value)el.textContent='Обери сумісну аудіодоріжку.';
  else {
   const audio=v.audio.find(a=>a.id===$('audio').value),status=combinationState(v,audio);
@@ -121,7 +125,7 @@ function sourceCards(){
 }
 function candidateChanged(){
  const c=choices.find(c=>c.id===selectedCandidateId),selector=$('variant');
- if(c?.kind==='MEDIA'&&c.variants.length===1){
+ if((c?.kind==='MEDIA'||c?.kind==='SABR')&&c.variants.length===1){
   const id=c.variants[0].id;
   selector.replaceChildren(new Option('Оригінал із плеєра',id));
   selector.value=id;
@@ -211,7 +215,7 @@ function discoveryActivity(){
  if(a.failedRequests)$('discovery-hint').textContent+=` Невдалих мережевих запитів: ${a.failedRequests} (не обов’язково запитів відео).`;
  if(a.closedExtraTabs)$('discovery-hint').textContent+=` Додаткових вкладок закрито: ${a.closedExtraTabs}. У цьому вікні підтримується одна вкладка пошуку.`;
  if(a.skippedEncodedManifests)$('discovery-hint').textContent+=` Пропущено стиснених маніфестів: ${a.skippedEncodedManifests}. Безпечне читання стиснених відповідей браузера поки не підтримується; ці джерела не додано. Спробуй інший плеєр.`;
- if(a.unsupportedMediaSeen)$('discovery-hint').textContent+=' Також помічено медіазапити поза підтримуваним HLS-каталогом; не кожен такий запит можна завантажити поточним рішенням.';
+ if(a.unsupportedMediaSeen)$('discovery-hint').textContent+=' Також помічено медіазапити поза підтримуваним набором форматів; не кожен такий запит можна завантажити поточним рішенням.';
 }
 function display(next){
  if(state&&next.version<state.version)return;const newJob=state?.discoveryId!==next.discoveryId;state=next;
@@ -228,13 +232,18 @@ function display(next){
   sourceCards();candidateChanged();
   if(unchanged&&current.variants.some(v=>v.id===oldVariant)){$('variant').value=oldVariant;variantChanged();if(variant()?.audio.some(a=>a.id===oldAudio))$('audio').value=oldAudio;}
  }
- $('catalog-note').textContent=choices.length?`Знайдено джерел: ${choices.length}. Версія списку: ${catalogRevision}.`:'HLS-джерел ще немає. Запусти плеєр; DASH та прямі MP4 наразі не потрапляють до цього списку.';
+ $('catalog-note').textContent=choices.length?`Знайдено джерел: ${choices.length}. Версія списку: ${catalogRevision}.`:'Підтримуваних джерел ще немає. Запусти плеєр; DASH та прямі MP4 наразі не потрапляють до цього списку.';
+ if(catalog.serverRefusalObserved && state.phase==='DISCOVERING')$('catalog-note').textContent+=' Сервер відхилив запит до одного з джерел. Обери доступне джерело зі списку або зміни якість чи плеєр на сторінці відео.';
  if(catalog.evictedManifests>0)$('catalog-note').textContent+=` Пошук продовжується. Для обмеження пам’яті з кешу витіснено плейлистів: ${catalog.evictedManifests}; зберігається до 100 записів, залежно від розміру метаданих. Закріплене джерело та його доріжки захищено від витіснення сторонніми потоками. Для іншого старого джерела повторно запусти потрібний плеєр.`;
  $('phase').textContent=state.phase==='FINISHED'?(endings[state.status]||state.status):(names[state.phase]||state.phase);
  const discoveryErrors={DISCOVERY_PAGE_CLOSED:'Вкладку пошуку закрито. Для нового пошуку знову відкрий сторінку.',DISCOVERY_PAGE_CRASHED:'Вкладка аварійно завершилась. Почни новий пошук.',DISCOVERY_PAGE_UNRESPONSIVE:'Сторінка не відповідає. Сеанс пошуку завершено; можна спробувати знову.',DISCOVERY_BROWSER_DISCONNECTED:'Зв’язок із браузером втрачено. Почни новий пошук.',DISCOVERY_WORKER_UNRESPONSIVE:'Процес пошуку перевищив граничний час або не відповідав 45 с і був зупинений.',DISCOVERY_BROWSER_CLEANUP_FAILED:'Не вдалося підтвердити закриття браузера. Завантаження не розпочато.',DISCOVERY_NAVIGATION_TIMEOUT:'Сторінка не завантажилась за 15 с. Перевір з’єднання й повтори пошук.',DISCOVERY_NAVIGATION_FAILED:'Не вдалося відкрити сторінку. Перевір адресу та з’єднання.'};
  discoveryErrors.DISCOVERY_BROWSER_ISOLATION_FAILED='Вибраний браузер не пройшов перевірку мережевого захисту. Пошук зупинено до відкриття сайту; захист не вимикався.';
  discoveryErrors.DISCOVERY_BROWSER_START_FAILED='Не вдалося запустити браузер пошуку з обов’язковою пісочницею. Захист не вимикався. Установи або онови браузер, у якому відкрито цей інтерфейс (Google Chrome або Microsoft Edge); якщо він уже є, перевір його політики й технічний звіт.';
  discoveryErrors.DISCOVERY_STARTUP_TIMEOUT='Підготовка браузера пошуку не завершилась за 4 хвилини. Спробуй знову; якщо помилка повторюється, збережи технічний звіт.';
+ discoveryErrors.SABR_PROTECTED_MEDIA='Джерело містить захищені медіадані. Завантаження зупинено.';
+ discoveryErrors.SABR_PROTECTION_STATUS_UNSUPPORTED='Сервер повідомив про захист потоку. Цей режим не підтримується.';
+ discoveryErrors.SABR_SERVER_REFUSED='Сервер відхилив передачу SABR. Спробу завершено. Файл не збережено.';
+ discoveryErrors.SABR_UNSUPPORTED_RESPONSE='Структура відповіді SABR змінилася або не підтримується. Файл не збережено.';
  discoveryErrors.MEDIA_RESOLUTION_MISMATCH='Фактична роздільність відео не відповідає вибраній у плейлисті. Файл не збережено. Почни новий пошук і вибери інше джерело або якість.';
  $('error').textContent=state.error?`${discoveryErrors[state.error]||failureHelp(state.error)||'Не вдалося завершити операцію. Якщо проблема повторюється, збережи технічний звіт.'} Код: ${state.error}.`:'';
  $('cleanup').hidden=!state.cleanupUncertain;$('cancel').hidden=!state.workerAlive;$('result').hidden=!state.fileReady;

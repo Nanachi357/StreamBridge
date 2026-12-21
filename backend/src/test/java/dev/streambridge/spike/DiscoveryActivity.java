@@ -34,6 +34,7 @@ final class DiscoveryActivity {
     void newDocument() { pending.clear();navigated=false;changed=false;unsupported=false;encodedSkipped=0; }
     void encodedManifestSkipped() { if(encodedSkipped<Integer.MAX_VALUE)encodedSkipped++; }
     void extraTabClosed() { extraTabs++; }
+    boolean pending(Object request) { return pending.containsKey(request); }
     void requestStarted(Object request, String kind, long now) {
         if(pending.size()<1024)pending.put(request,new Pending(now,isPlaylist(kind)));
     }
@@ -68,5 +69,5 @@ final class DiscoveryActivity {
                 changed ? (int)Math.max(0, (now - lastChange) / 1_000_000_000L) : -1,
                 playlists, inspectedBodies, unsupported,timeouts,failures,extraTabs,encodedSkipped);
     }
-    private static boolean isPlaylist(String kind){return "HLS".equals(kind)||"DASH".equals(kind);}
+    private static boolean isPlaylist(String kind){return "HLS".equals(kind)||"DASH".equals(kind)||"SABR".equals(kind);}
 }

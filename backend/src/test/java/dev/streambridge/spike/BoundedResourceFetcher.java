@@ -2,6 +2,10 @@ package dev.streambridge.spike;
 
 import org.apache.hc.client5.http.DnsResolver;
 import org.apache.hc.client5.http.classic.methods.HttpGet;
+import org.apache.hc.client5.http.classic.methods.HttpPost;
+import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase;
+import org.apache.hc.core5.http.io.entity.ByteArrayEntity;
+import org.apache.hc.core5.http.ContentType;
 import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.config.RequestConfig;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
@@ -111,6 +115,14 @@ final class BoundedResourceFetcher implements AutoCloseable {
     }
 
     Resource fetch(URI uri, Limits limits, RequestBudget requests) throws FetchException {
+        return execute(uri, limits, requests, null);
+    }
+
+    Resource fetchSabr(URI uri, Limits limits, RequestBudget requests, int itag, long startMillis) throws FetchException {
+        return execute(uri, limits, requests, SabrWire.request(itag, startMillis));
+    }
+
+    private Resource execute(URI uri, Limits limits, RequestBudget requests, byte[] body) throws FetchException {
         Objects.requireNonNull(limits, "limits");
         Objects.requireNonNull(requests, "requests");
         if (closed.get()) throw new FetchException(Failure.CLOSED);
@@ -118,7 +130,7 @@ final class BoundedResourceFetcher implements AutoCloseable {
         if (!active.compareAndSet(null, attempt)) throw new FetchException(Failure.BUSY);
         try {
             FutureTask<Resource> future = new FutureTask<>(() -> {
-                try { return perform(uri, limits, requests, attempt); }
+                try { return perform(uri, limits, requests, attempt, body); }
                 finally { active.compareAndSet(attempt, null); }
             });
             // A dedicated daemon per attempt avoids interrupting a later request on a reused thread.
@@ -136,7 +148,7 @@ final class BoundedResourceFetcher implements AutoCloseable {
         }
     }
 
-    private Resource perform(URI initial, Limits limits, RequestBudget requests, Attempt attempt) throws IOException {
+    private Resource perform(URI initial, Limits limits, RequestBudget requests, Attempt attempt, byte[] body) throws IOException {
         URI uri = initial;
         Set<URI> visited = new HashSet<>();
         for (int hop = 0; ; hop++) {
@@ -169,7 +181,13 @@ final class BoundedResourceFetcher implements AutoCloseable {
                     .setConnectionReuseStrategy((request, response, context) -> false)
                     .setDefaultRequestConfig(RequestConfig.custom().setAuthenticationEnabled(false)
                             .setResponseTimeout(Timeout.ofMilliseconds(limits.idle().toMillis())).build()).build();
-            HttpGet request = new HttpGet(uri);
+            HttpUriRequestBase request;
+            if (body == null) request = new HttpGet(uri);
+            else {
+                var post = new HttpPost(uri);
+                post.setEntity(new ByteArrayEntity(body, ContentType.APPLICATION_OCTET_STREAM));
+                request = post;
+            }
             request.setHeader("Accept-Encoding", "identity");
             attempt.request.set(request);
             org.apache.hc.core5.http.ClassicHttpResponse response = null;
@@ -179,7 +197,7 @@ final class BoundedResourceFetcher implements AutoCloseable {
                 response = client.executeOpen(null, request, null);
                 int status = response.getCode();
                 if (Set.of(301, 302, 303, 307, 308).contains(status)) {
-                    if (hop >= limits.maxRedirects()) throw new FetchException(Failure.REDIRECT_LIMIT);
+                    if (body != null || hop >= limits.maxRedirects()) throw new FetchException(Failure.REDIRECT_LIMIT);
                     var locations = response.getHeaders("Location");
                     if (locations.length != 1) throw new FetchException(Failure.INVALID_URI);
                     uri = redirectTarget(uri, locations[0].getValue());
@@ -188,6 +206,9 @@ final class BoundedResourceFetcher implements AutoCloseable {
                 }
                 if (status != 200) throw new FetchException(Failure.HTTP_STATUS,
                         status >= 100 && status <= 599 ? "HTTP_STATUS_" + status : "HTTP_STATUS");
+                if (body != null && (response.countHeaders("Content-Type") != 1 ||
+                        !SabrWire.isContentType(response.getFirstHeader("Content-Type").getValue())))
+                    throw new FetchException(Failure.IO, "SABR_CONTENT_TYPE");
                 for (var encoding : response.getHeaders("Content-Encoding")) {
                     if (!encoding.getValue().equalsIgnoreCase("identity")) throw new FetchException(Failure.ENCODED_BODY);
                 }
@@ -236,12 +257,12 @@ final class BoundedResourceFetcher implements AutoCloseable {
 
     static final class Attempt {
         final AtomicBoolean cancelled = new AtomicBoolean();
-        final AtomicReference<HttpGet> request = new AtomicReference<>();
+        final AtomicReference<HttpUriRequestBase> request = new AtomicReference<>();
         volatile Thread thread;
         synchronized void cancel() {
             cancelled.set(true);
             try {
-                HttpGet current = request.get(); if (current != null) current.cancel();
+                HttpUriRequestBase current = request.get(); if (current != null) current.cancel();
             } finally {
                 Thread running = thread; if (running != null) running.interrupt();
             }
@@ -249,7 +270,7 @@ final class BoundedResourceFetcher implements AutoCloseable {
         // HttpGet marks itself cancelled BEFORE its callback finishes returning the endpoint.
         // Serialize pool shutdown with that callback; a second cancel() alone is not a join.
         // This monitor is never held during DNS, executeOpen, body reads or worker joins.
-        synchronized void finish(HttpGet current, ModalCloseable client,
+        synchronized void finish(HttpUriRequestBase current, ModalCloseable client,
                                  org.apache.hc.core5.http.ClassicHttpResponse response) throws IOException {
             try {
                 // Abort BEFORE closing streams/entities: close can otherwise drain an oversized body.

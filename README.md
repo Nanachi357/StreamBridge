@@ -37,6 +37,22 @@ paywalls, CAPTCHA and access-control bypasses are outside the project scope.
   A confirmed selection stays pinned until the user changes it or its source becomes
   unavailable. Playback suggestions cannot reliably distinguish content from ads.
   Full downloads still start at the beginning.
+- Development builds recognize a finite, unencrypted SABR/UMP profile. Select a
+  quality in the site's player, press Play and confirm the matching source. Each
+  rendition needs its own endpoint and fragmented MP4 containing AVC video and AAC audio.
+  The server must accept stateless requests for a format and start time.
+  The UI shows the decoded frame dimensions when one video is playing, even
+  while discovery is still looking for a match. StreamBridge reads UMP playback
+  start and resume buffering hints. During discovery, a refusal disables that source.
+  You can select another observed source manually, even without a Play match. A
+  refusal during download stops that transfer without switching sources.
+  The download starts at zero and checks both tracks before saving. Redirects,
+  unsupported protection messages and gaps stop the transfer. Separate
+  audio/video renditions, authenticated sessions and SABR previews are outside
+  this first profile. Browser discovery can inspect uncompressed UMP replies up
+  to 256 KiB when the browser reports their size. Transfer limits are 8 MiB per
+  reply, 512 MiB total and 10,000 media segments. The wire fields follow the
+  [community protocol definitions](https://github.com/LuanRT/googlevideo/tree/5919ac856c999092e45ab500f526c7e0ff15b413/protos/video_streaming).
 - Search continues until selection, cancellation or a browser lifecycle/error
   event ends it. There is no three-minute observation limit or cumulative
   24-playlist stop. Bounded caches and individual request timeouts still apply;

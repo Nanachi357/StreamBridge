@@ -225,6 +225,8 @@ test('shows the current player dimensions while it has no downloadable match',as
  assert.equal(f.element('playback-choices').children.length,0);
  f.state.playback={state:'WAITING',matches:[]};f.emit();
  assert.doesNotMatch(f.element('playback-status').textContent,/854×480/);
+ Object.assign(f.state,{phase:'FAILED',error:'SABR_SERVER_REFUSED'});f.emit();
+ assert.match(f.element('error').textContent,/Сервер відхилив передачу/);
 });
 
 test('paused suggestion remains selectable and episode search removes only the suggestion',async()=>{
@@ -339,9 +341,9 @@ test('failed pin is visible, blocks prepare, and can be retried without losing p
  f.state.rejectPin=false;f.element('pin-retry').events.click();await tick();assert.equal(f.element('prepare').disabled,false);assert.equal(f.element('variant').value,'V2');
  f.state.discoveryId='another-job';f.emit();assert.equal(radio(f).checked,false);assert.equal(f.element('variant').value,'');
 });
-test('Play selects a standalone VOD without inventing quality or requiring another click',async()=>{
+for(const kind of ['MEDIA','SABR'])test('Play can pin and prepare a '+kind+' rendition without another quality click',async()=>{
  const f=fixture('#valid');await tick();const catalog=catalogFixture(),c=catalog.candidates[1];
- c.kind='MEDIA';c.variants[0].playlistStatus='VOD_METADATA_VALID';
+ c.kind=kind;c.variants[0].playlistStatus=kind==='SABR'?'NOT_REQUIRED':'VOD_METADATA_VALID';
  Object.assign(f.state,{phase:'DISCOVERING',catalog,discoveryId:'job',playback:{state:'MATCHED',matches:[{candidateId:'C2',playerId:'F2'}]}});f.emit();
  f.element('playback-choices').children[0].children[1].events.click();await tick();
  assert.equal(f.state.catalog.pinnedCandidateId,'C2');
@@ -349,6 +351,21 @@ test('Play selects a standalone VOD without inventing quality or requiring anoth
  assert.equal(f.element('prepare').disabled,false);
  f.element('prepare').events.click();await tick();
  assert.deepEqual(JSON.parse(f.requests.at(-1).options.body),{id:'job',revision:22,candidate:'C2',variant:'V1',audio:'unknown'});
+});
+
+test('discovery keeps manual choices available when the selected server refuses',async()=>{
+ const f=fixture('#valid');await tick();const catalog=catalogFixture();
+ Object.assign(f.state,{phase:'DISCOVERING',catalog,discoveryId:'job'});f.emit();
+ radio(f).checked=true;radio(f).events.change();await tick();
+ const current=f.state.catalog;
+ current.candidates[0].metadataUsable=false;current.candidates[0].serverRefused=true;
+ current.serverRefusalObserved=true;current.pinnedCandidateId='';current.revision++;f.emit();
+ assert.match(f.element('catalog-note').textContent,/Сервер відхилив/);
+ assert.match(treeText(f.element('source-cards').children[0]),/Сервер відхилив запит/);
+ assert.equal(radio(f).disabled,true);assert.equal(radio(f,1).checked,false);
+ assert.equal(f.element('prepare').disabled,true);
+ radio(f,1).checked=true;radio(f,1).events.change();await tick();
+ assert.equal(f.state.catalog.pinnedCandidateId,'C2');
 });
 
 test('protected, invalid and unsupported sources cannot be selected; lost connection disables cards',async()=>{

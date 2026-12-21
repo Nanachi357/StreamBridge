@@ -30,6 +30,7 @@ public final class RealDiscoverySpike {
     private DiscoveryBrowser selectedBrowser = DiscoveryBrowser.EDGE;
     private boolean headless;
     private HlsTransferPlan pendingDownload;
+    private String pinnedResolution = "unknown";
     private final Map<String, Integer> issues = new TreeMap<>();
     private final List<Frame> frames = new ArrayList<>();
     // Browser frame identity, not its URL: two players can load the same address.
@@ -181,8 +182,19 @@ public final class RealDiscoverySpike {
             context.onResponse(response -> {
                 try {
                     if(!lifecycle.owns(response.request()))return;
-                    if (response.status() >= 400) { issue("HTTP_" + response.status());lifecycle.navigationFailed(response.request()); }
                     String kind = mediaKind(response.url(), response.headerValue("content-type"));
+                    if (response.status() >= 400) {
+                        if (activity.pending(response.request())) {
+                            if ((response.status() == 401 || response.status() == 403)
+                                    && (catalog.knownSabr(response.url()) || "SABR".equals(kind))) {
+                                catalog.refuseSabr(response.url());
+                            } else {
+                                catalog.rejectSabr(response.url());
+                            }
+                        }
+                        issue("HTTP_" + response.status());
+                        lifecycle.navigationFailed(response.request());
+                    }
                     activity.response(response.request(), kind, response.ok());
                     if ("SEGMENT".equals(kind)) { issue("SEGMENT_RESPONSES"); return; }
                     if (kind != null && candidates.size() < 100) {
@@ -201,7 +213,8 @@ public final class RealDiscoverySpike {
                     var response = request.response();
                     if (response == null || !response.ok()) return;
                     String kind = mediaKind(response.url(), response.headerValue("content-type"));
-                    if (!("HLS".equals(kind) || "DASH".equals(kind))) return;
+                    boolean sabr = "SABR".equals(kind) && "POST".equals(request.method());
+                    if (!(sabr || "HLS".equals(kind) || "DASH".equals(kind))) return;
                     byte[] body;
                     try { body=BrowserManifestBody.read(response); }
                     catch(BrowserManifestBody.Rejected rejected) {
@@ -211,7 +224,7 @@ public final class RealDiscoverySpike {
                     }
                     manifestBodies++;
                     if(!lifecycle.accepts(generation))return;
-                    if ("HLS".equals(kind)) {
+                    if (sabr || "HLS".equals(kind)) {
                         String frame, playerId = "";
                         try {
                             Frame ownerFrame = response.frame();
@@ -219,6 +232,12 @@ public final class RealDiscoverySpike {
                             playerId = playerId(ownerFrame, page);
                         }
                         catch (PlaywrightException unavailable) { frame = "unknown:frame"; }
+                        if (!lifecycle.accepts(generation)) return;
+                        if (sabr) {
+                            try { catalog.observeSabr(response.url(), frame, playerId, body); }
+                            catch (SabrWire.Rejected failure) { issue(failure.getMessage()); }
+                            return;
+                        }
                         String id = catalog.observe(response.url(), frame, playerId, new String(body, StandardCharsets.UTF_8));
                         log("HLS_METADATA_UPDATED candidate=" + id + " resource=" + label(response.url()));
                     } else {
@@ -289,8 +308,11 @@ public final class RealDiscoverySpike {
                 if (!networkOnly && System.nanoTime() >= nextScan) { inspect(page, false); nextScan = System.nanoTime() + 15_000_000_000L; }
                 page.waitForTimeout(200); // Event dispatch continues; console reading is on another thread.
             }
-            if(!lifecycle.reason().isEmpty())endReason=lifecycle.reason();
-            if (!networkOnly && !page.isClosed()) inspect(page, false);
+            if(!lifecycle.reason().isEmpty()) {
+                endReason=lifecycle.reason();
+                pendingDownload=null;
+            }
+            if (!networkOnly && lifecycle.reason().isEmpty() && !page.isClosed()) inspect(page, false);
             } finally { lifecycle.freeze(); log("NETWORK_GATEWAY " + network.snapshot()); }
         } catch (Exception failure) {
             failed = true;
@@ -376,7 +398,7 @@ public final class RealDiscoverySpike {
                 public void cleanupUncertain() { event("cleanupUncertain", true); }
                 public void cleanupComplete() { event("cleanupComplete", true); }
             };
-            var result = RealHlsSampleProbe.runFull(pendingDownload, reportFile.getParent(), this::log, bandwidth, review -> {
+            java.util.function.Predicate<DownloadReview> approval = review -> {
                 if (!ui) return DownloadConfirmation.ask(review, commands, inputEnded::get, this::log);
                 String token = UUID.randomUUID().toString();
                 event("review", Map.of("token", token, "segments", review.segments(), "seconds", review.seconds(),
@@ -386,7 +408,17 @@ public final class RealDiscoverySpike {
                         this::log, Duration.ofMinutes(2), token);
                 if (approved) event("phase", "FETCHING");
                 return approved;
-            }, feedback);
+            };
+            RealHlsSampleProbe.Result result;
+            if (pendingDownload.sabr() != null) {
+                try (var transport = new BoundedResourceFetcher()) {
+                    String tools = System.getenv("STREAMBRIDGE_FFMPEG_DIR");
+                    result = SabrTransfer.run(pendingDownload, pinnedResolution, reportFile.getParent(),
+                            tools == null ? null : Path.of(tools), transport, approval, feedback);
+                }
+            } else {
+                result = RealHlsSampleProbe.runFull(pendingDownload, reportFile.getParent(), this::log, bandwidth, approval, feedback);
+            }
             event("terminal", result.name());
             if (result == RealHlsSampleProbe.Result.FAILED) {
                 throw new IllegalStateException("Download failed; see redacted report");
@@ -522,7 +554,13 @@ public final class RealDiscoverySpike {
             String[] parts=command.split(" ");
             if(parts.length!=4||!parts[1].matches("[a-f0-9-]{36}"))return true;
             String error="";
-            try { catalog.pin(Long.parseLong(parts[2]),parts[3].equals("none")?"":parts[3]); }
+            try {
+                var view = playback.snapshot(catalog, System.nanoTime()/1_000_000);
+                catalog.pin(Long.parseLong(parts[2]), parts[3].equals("none") ? "" : parts[3]);
+                pinnedResolution = Set.of("MATCHED", "PAUSED").contains(view.state()) && view.matches().size() == 1 ? view.matches().stream()
+                        .filter(m -> m.candidateId().equals(parts[3]) && m.width() > 0 && m.height() > 0)
+                        .map(m -> m.width() + "x" + m.height()).findFirst().orElse("unknown") : "unknown";
+            }
             catch(IllegalArgumentException rejected) { error="PIN_REJECTED"; }
             event("catalog",catalog.versionedSnapshot());
             event("pinResult",Map.of("token",parts[1],"error",error));
@@ -596,6 +634,7 @@ public final class RealDiscoverySpike {
         if (path == null) path = "";
         path = path.toLowerCase(Locale.ROOT);
         type = type == null ? "" : type.toLowerCase(Locale.ROOT);
+        if (SabrWire.isContentType(type)) return "SABR";
         if (path.endsWith(".m3u8") || type.contains("mpegurl")) return "HLS";
         if (path.endsWith(".mpd") || type.contains("dash+xml")) return "DASH";
         if (path.endsWith(".ts") || path.endsWith(".m4s") || type.startsWith("video/mp2t")) return "SEGMENT";

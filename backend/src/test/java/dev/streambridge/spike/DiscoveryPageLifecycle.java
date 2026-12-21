@@ -23,7 +23,7 @@ final class DiscoveryPageLifecycle {
         });
     }
     boolean owns(Request request) {
-        if(frozen)return false;
+        if(frozen || !reason.isEmpty())return false;
         try{return request.frame().page()==page;}catch(PlaywrightException unavailable){return false;}
     }
     void newDocument(Request request){generation++;activity.newDocument();navigationRequest=request;navigationStarted=System.nanoTime();navigating=true;}
