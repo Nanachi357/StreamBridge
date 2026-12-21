@@ -218,6 +218,15 @@ test('unsupported playing video is explained without claiming a downloadable sou
  assert.equal(f.element('playback-choices').children.length,0);assert.equal(f.element('prepare').disabled,true);
 });
 
+test('shows the current player dimensions while it has no downloadable match',async()=>{
+ const f=fixture('#valid');await tick();
+ Object.assign(f.state,{phase:'DISCOVERING',playback:{state:'UNMATCHED',matches:[],width:854,height:480}});f.emit();
+ assert.match(f.element('playback-status').textContent,/854×480/);
+ assert.equal(f.element('playback-choices').children.length,0);
+ f.state.playback={state:'WAITING',matches:[]};f.emit();
+ assert.doesNotMatch(f.element('playback-status').textContent,/854×480/);
+});
+
 test('paused suggestion remains selectable and episode search removes only the suggestion',async()=>{
  const f=fixture('#valid');await tick();
  const catalog=catalogFixture(),revision=catalog.candidates[0].selectionRevision;

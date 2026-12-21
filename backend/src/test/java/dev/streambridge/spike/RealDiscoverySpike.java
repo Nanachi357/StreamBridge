@@ -148,23 +148,7 @@ public final class RealDiscoverySpike {
             lifecycleRef[0] = lifecycle;
             context.exposeBinding("__streambridgePlayback", (source, values) -> {
                 if (source.page() != page || !page.frames().contains(source.frame())) return null;
-                if (values.length == 2 && values[1] instanceof String id && (id.isEmpty() || id.matches("v[0-9]{1,6}"))) {
-                    playback.playerChanged(playerId(source.frame(), page), id);
-                    return null;
-                }
-                if (values.length != 1
-                        || !(values[0] instanceof List<?> list) || list.size() > 16) return null;
-                var samples = new ArrayList<PlaybackObservation.Video>();
-                for (Object value : list) {
-                    if (!(value instanceof Map<?, ?> data)) continue;
-                    try {
-                        samples.add(new PlaybackObservation.Video((String)data.get("id"), (String)data.get("source"),
-                                ((Number)data.get("time")).doubleValue(), ((Number)data.get("duration")).doubleValue(),
-                                ((Number)data.get("width")).intValue(), ((Number)data.get("height")).intValue(),
-                                !Boolean.FALSE.equals(data.get("paused"))));
-                    } catch (RuntimeException invalid) { /* Untrusted page evidence is never authorization. */ }
-                }
-                playback.sample(playerId(source.frame(), page), samples, System.nanoTime()/1_000_000);
+                playback.browserSample(playerId(source.frame(), page), values);
                 return null;
             });
             context.addInitScript(PlaybackObservation.SCRIPT);

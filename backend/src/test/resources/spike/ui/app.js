@@ -86,7 +86,8 @@ function playbackSuggestion(){
  $('playback-choices').replaceChildren();
  const titles={WAITING:'Натисни Play у потрібному плеєрі',SEARCHING:'Шукаємо джерело для нового відео',PAUSED:'Останнє розпізнане відео · на паузі',UNMATCHED:'Відео відтворюється, але відповідне джерело ще не визначено',MATCHED:'Ймовірно, це відео, яке ти відтворюєш',AMBIGUOUS:'Є кілька можливих відповідностей відтворенню'};
  const status=p.state==='PAUSED'&&!matches.length?'SEARCHING':p.state;
- $('playback-status').textContent=online?(titles[status]||titles.WAITING):'Зв’язок втрачено — дані про відтворення можуть бути застарілими';
+ const quality=p.width>0&&p.height>0?' · '+p.width+'×'+p.height:'';
+ $('playback-status').textContent=online?(titles[status]||titles.WAITING)+quality:'Зв’язок втрачено — дані про відтворення можуть бути застарілими';
  $('playback-help').textContent=(selectedCandidateId?`Твій вибір ${selectedCandidateId} збережено. Відтворення іншого відео чи реклами його не перемикає. `:'')+(p.state==='AMBIGUOUS'?'Зупини інші плеєри або обери джерело вручну. ':p.state==='UNMATCHED'?'Зачекай на запити плеєра або зміни якість. DASH, прямі MP4 та захищені відео можуть не підтримуватися. ':'')+'Підказка враховує відтворення й запити плеєра, але не відрізняє рекламу гарантовано. Вибір підтверджуєш ти; завантажуватиметься повне відео.';
  const seen=new Set();
  for(const match of matches){

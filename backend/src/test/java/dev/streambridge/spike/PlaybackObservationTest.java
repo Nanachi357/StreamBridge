@@ -111,7 +111,11 @@ class PlaybackObservationTest {
         // The player reuses its video, blob URL and duration. Only the new requests identify episode two.
         observation.sample("F1",List.of(video("v1",0,120,false)),201_000);
         observation.sample("F1",List.of(video("v1",1,120,false)),202_000);
-        assertEquals(searching,observation.snapshot(catalog,202_000));
+        var newEpisode = observation.snapshot(catalog,202_000);
+        assertEquals(searching.state(),newEpisode.state());
+        assertTrue(newEpisode.matches().isEmpty());
+        assertEquals(1280,newEpisode.width());
+        assertEquals(720,newEpisode.height());
         observation.request("F1","https://media.example/two/part.ts?secret",202_000);
         assertEquals(second,observation.snapshot(catalog,202_000).matches().getFirst().candidateId());
         observation.forget("F1");assertEquals(searching,observation.snapshot(catalog,203_000));

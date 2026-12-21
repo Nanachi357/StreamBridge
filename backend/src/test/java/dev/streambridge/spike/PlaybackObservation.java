@@ -7,8 +7,8 @@ final class PlaybackObservation {
     static final long FRESH_MS = 4_000, REQUEST_MS = 15_000;
     record Video(String id, String source, double time, double duration, int width, int height, boolean paused) { }
     record Match(String candidateId, String playerId, String videoId, double durationSeconds, int width, int height) { }
-    record View(String state, List<Match> matches, long pausedSelectionRevision) {
-        View(String state, List<Match> matches) { this(state, matches, 0); }
+    record View(String state, List<Match> matches, long pausedSelectionRevision, int width, int height) {
+        View(String state, List<Match> matches) { this(state, matches, 0, 0, 0); }
     }
     private record Sample(Video video, long heard, long advanced) { }
     private record Request(String player, String url, long time) { }
@@ -18,6 +18,26 @@ final class PlaybackObservation {
     private String lastSource;
     private long sourceRevision, checkedCatalogRevision;
     private boolean searching;
+
+    void browserSample(String player, Object[] values) {
+        if (values.length == 2 && values[1] instanceof String id && (id.isEmpty() || id.matches("v[0-9]{1,6}"))) {
+            playerChanged(player, id);
+            return;
+        }
+        if (values.length != 1
+                || !(values[0] instanceof List<?> list) || list.size() > 16) return;
+        var samples = new ArrayList<PlaybackObservation.Video>();
+        for (Object value : list) {
+            if (!(value instanceof Map<?, ?> data)) continue;
+            try {
+                samples.add(new PlaybackObservation.Video((String)data.get("id"), (String)data.get("source"),
+                        ((Number)data.get("time")).doubleValue(), ((Number)data.get("duration")).doubleValue(),
+                        ((Number)data.get("width")).intValue(), ((Number)data.get("height")).intValue(),
+                        !Boolean.FALSE.equals(data.get("paused"))));
+            } catch (RuntimeException invalid) { /* Untrusted page evidence is never authorization. */ }
+        }
+        sample(player, samples, System.nanoTime()/1_000_000);
+    }
 
     void clear() { players.clear(); requests.clear(); lastMatch = null; lastSource = null; searching = false; }
     void forget(String player) {
@@ -80,10 +100,13 @@ final class PlaybackObservation {
         }
         var matches = new ArrayList<Match>();
         int active = 0;
+        int width = 0, height = 0;
         boolean lastVideoActive = false;
         for (var player : players.entrySet()) for (var sample : player.getValue().values()) {
             if (sample.video.paused || sample.advanced < 0 || now - sample.advanced > FRESH_MS || now - sample.heard > FRESH_MS) continue;
             active++;
+            width = sample.video.width;
+            height = sample.video.height;
             if (lastMatch != null && lastMatch.playerId.equals(player.getKey()) && lastMatch.videoId.equals(sample.video.id))
                 lastVideoActive = true;
             var urls = new HashSet<String>();
@@ -106,10 +129,10 @@ final class PlaybackObservation {
             invalidateMatch();
         } else if (active == 0 && lastMatch != null) {
             var sample = players.get(lastMatch.playerId).get(lastMatch.videoId);
-            if (sample.video.paused && sourceRevision > 0) return new View("PAUSED", List.of(lastMatch), sourceRevision);
+            if (sample.video.paused && sourceRevision > 0) return new View("PAUSED", List.of(lastMatch), sourceRevision, lastMatch.width, lastMatch.height);
         }
         if (searching && (active == 0 || matches.isEmpty())) state = "SEARCHING";
-        return new View(state, List.copyOf(matches));
+        return new View(state, List.copyOf(matches), 0, active == 1 ? width : 0, active == 1 ? height : 0);
     }
 
     private static long revisionOf(HlsCandidateCatalog catalog, Match match) {
