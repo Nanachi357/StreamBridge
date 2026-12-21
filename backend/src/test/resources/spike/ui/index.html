@@ -4,6 +4,12 @@
 <main>
   <aside aria-label="Підключення"><p id="connection-help" class="warning" role="status">Підключення…</p><button id="reconnect" class="secondary">Підключитися повторно</button></aside>
   <section><h2>1. Відкрити сторінку</h2><form id="start-form"><label for="page-url">Адреса сторінки з відео</label><div class="row"><input id="page-url" type="url" required maxlength="4096" placeholder="https://example.org/watch" autocomplete="off" spellcheck="false"><button id="start" type="submit">Відкрити браузер</button></div></form><p class="muted">Окреме вікно того самого браузера, у якому відкрито цей інтерфейс: Google Chrome або Microsoft Edge. Профіль пошуку ізольований. Запусти потрібне відео в його плеєрі. Час пошуку не обмежений: обери потік і натисни «Перевірити вибір» або скасуй пошук. Звичайний профіль браузера не використовується.</p></section>
+  <details id="native-playback-options"><summary>Зберегти з відтворення у звичайному Chrome</summary>
+    <form id="native-playback-form"><label for="native-source">Ідентифікатор відео</label>
+      <input id="native-source" maxlength="128" required autocomplete="off" spellcheck="false">
+      <p class="muted">Перевір ідентифікатор ролика з адреси вище. У відкритому Chrome запусти відео з початку. StreamBridge збере отримані плеєром доріжки SABR/UMP і збереже перевірений MP4 у вибрану папку.</p>
+      <button id="native-start" type="submit" disabled>Відкрити Chrome та зберегти відео</button></form>
+  </details>
   <p id="discovery-browser" class="muted" role="status"></p>
   <section id="selection-panel"><h2>2. Вибрати потік</h2><p id="catalog-note" class="muted">Спочатку відкрий сторінку.</p>
     <div id="discovery-activity" class="discovery-activity" hidden><p id="discovery-state" role="status"></p><p id="discovery-clock" class="muted"></p><p id="discovery-hint" class="muted"></p></div>

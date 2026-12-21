@@ -21,7 +21,7 @@ function previewControls(){
  $('preview-validation').textContent=maximum&&!validPreviewDuration()?`Вкажи від 0.001 до ${maximum/1000} секунд (до трьох знаків після крапки).`:'';
 }
 function connectionMessage(message){$('connection').textContent=message;$('connection-help').textContent=message;$('connection-help').hidden=online;$('reconnect').hidden=online;}
-const names={IDLE:'Готовий до роботи',STARTING:'Запускаємо ізольований браузер…',DISCOVERING:'Запусти потрібне відео в окремому браузері. Спостерігаємо за потоками…',PREFLIGHT:'Перевіряємо плейлисти та обсяг…',AWAITING_CONFIRMATION:'Очікуємо твого підтвердження',FETCHING:'Отримуємо сегменти',PROBING:'Перевіряємо доріжки',REMUXING:'Збираємо MP4',VERIFYING:'Перевіряємо декодування та тривалість',CANCELLING:'Скасовуємо операцію та закриваємо ресурси…'};
+const names={NATIVE_PLAYBACK:'Збираємо фрагменти з відтворення у Chrome',IDLE:'Готовий до роботи',STARTING:'Запускаємо ізольований браузер…',DISCOVERING:'Запусти потрібне відео в окремому браузері. Спостерігаємо за потоками…',PREFLIGHT:'Перевіряємо плейлисти та обсяг…',AWAITING_CONFIRMATION:'Очікуємо твого підтвердження',FETCHING:'Отримуємо сегменти',PROBING:'Перевіряємо доріжки',REMUXING:'Збираємо MP4',VERIFYING:'Перевіряємо декодування та тривалість',CANCELLING:'Скасовуємо операцію та закриваємо ресурси…'};
 const endings={SUCCEEDED:'Готово: повне декодування й перевірка тривалості пройшли',FAILED:'Операція завершилась помилкою',CANCELLED:'Операцію скасовано',EXPIRED:'Час пошуку завершився. За потреби відкрий сторінку знову.'};
 names.PREVIEWING='Готуємо короткий передперегляд…';names.SAVING='Зберігаємо перевірений MP4 у вибрану папку…';
 function options(element,placeholder,values){element.replaceChildren(new Option(placeholder,''));for(const [value,label] of values)element.add(new Option(label,value));}
@@ -147,16 +147,23 @@ function controls(){
  $('confirm').disabled=!online||sending||!!state?.choosingFolder||state?.previewError==='MEDIA_RESOLUTION_MISMATCH'||state?.phase!=='AWAITING_CONFIRMATION';$('cancel').disabled=!online||sending||state?.phase==='CANCELLING';
  $('choose-folder').disabled=!online||sending||!!state?.choosingFolder||(state?.status==='RUNNING'&&state?.phase!=='AWAITING_CONFIRMATION');previewControls();
  $('restart-search').disabled=$('start').disabled;
+ $('selection-panel').hidden=!!state?.nativePlayback;
+ $('native-start').disabled=$('start').disabled;
+ $('native-source').disabled=$('start').disabled;
 }
 function transferProgress(){
  const p=state?.progress||{},phase=state?.phase;
- const steps={FETCHING:'Отримуємо відео й аудіо частинами. Відсоток стосується кількості сегментів, а не всього завдання.',PROBING:'Перевіряємо отриману доріжку. Якщо аудіо окреме, далі буде отримано його сегменти.',REMUXING:'Усі сегменти отримано. Складаємо MP4 без перекодування; файл ще не готовий.',VERIFYING:'MP4 зібрано. Перевіряємо весь файл, його тривалість і роздільність. Це може тривати довше за складання.',SAVING:'Перевірки пройдено. Записуємо файл у вибрану папку; дочекайся повідомлення «Готово».',CANCELLING:'Очікуємо завершення процесів і очищення тимчасових файлів. Новий пошук стане доступним після завершення.'};
+ const steps={NATIVE_PLAYBACK:'Залиш відео грати. Очікуємо повні доріжки відео та звуку від початку до кінця.',FETCHING:'Отримуємо відео й аудіо частинами. Відсоток стосується кількості сегментів, а не всього завдання.',PROBING:'Перевіряємо отриману доріжку. Якщо аудіо окреме, далі буде отримано його сегменти.',REMUXING:'Усі сегменти отримано. Складаємо MP4 без перекодування; файл ще не готовий.',VERIFYING:'MP4 зібрано. Перевіряємо весь файл, його тривалість і роздільність. Це може тривати довше за складання.',SAVING:'Перевірки пройдено. Записуємо файл у вибрану папку; дочекайся повідомлення «Готово».',CANCELLING:'Очікуємо завершення процесів і очищення тимчасових файлів. Новий пошук стане доступним після завершення.'};
  const active=state?.status==='RUNNING'&&!!steps[phase];
  $('transfer-detail').textContent=!online&&active?'Зв’язок втрачено. Це останні отримані дані; поточний прогрес невідомий. Операція могла продовжитися.':active?steps[phase]:'';
  $('progress').hidden=!online||!active||phase==='CANCELLING';
  const measured=phase==='FETCHING'&&Number.isFinite(p.total)&&p.total>0&&Number.isFinite(p.completed)&&p.completed>=0&&p.completed<=p.total;
  if(measured)$('progress').value=100*p.completed/p.total;else $('progress').removeAttribute('value');
  $('progress').setAttribute('aria-label',phase==='FETCHING'?'Отримання сегментів':'Обробка відео: точний відсоток невідомий');
+ if(phase==='NATIVE_PLAYBACK'){
+  $('numbers').textContent=p.bytes>0?`${online?'Отримано':'Останні дані'}: ${(p.bytes/1024/1024).toFixed(1)} MiB відео та звуку.`:'';
+  return;
+ }
  $('numbers').textContent=p.total>0?`${online?'Отримано':'Останні дані'}: ${p.completed} / ${p.total} сегментів · ${(p.bytes/1024/1024).toFixed(1)} MiB.${measured?' '+Math.floor(100*p.completed/p.total)+'% сегментів.':''}${state?.fileReady?'':' Це не відсоток готовності файла.'}`:'';
 }
 function failureHelp(code){
@@ -172,6 +179,10 @@ function failureHelp(code){
 function recovery(){
  const failed=state?.status==='FAILED';
  $('recovery').hidden=!failed;
+ if(failed && state.nativePlayback){
+  $('recovery-help').textContent='Перевір адресу та ідентифікатор відео. Повторна спроба відкриє новий сеанс Chrome; запусти відео з початку.';
+  return;
+ }
  $('recovery-help').textContent=failed?'Новий пошук не продовжує обірване завантаження: джерело потрібно вибрати й підтвердити знову. Адреса сторінки залишається у полі вище. Якщо її немає — введи її там.':'';
 }
 function clearPreview(){const video=$('preview-video');if(video.getAttribute('src')){video.pause();video.removeAttribute('src');video.load();}video.hidden=true;$('preview-metadata').textContent='';}
@@ -236,7 +247,16 @@ function display(next){
  if(catalog.serverRefusalObserved && state.phase==='DISCOVERING')$('catalog-note').textContent+=' Сервер відхилив запит до одного з джерел. Обери доступне джерело зі списку або зміни якість чи плеєр на сторінці відео.';
  if(catalog.evictedManifests>0)$('catalog-note').textContent+=` Пошук продовжується. Для обмеження пам’яті з кешу витіснено плейлистів: ${catalog.evictedManifests}; зберігається до 100 записів, залежно від розміру метаданих. Закріплене джерело та його доріжки захищено від витіснення сторонніми потоками. Для іншого старого джерела повторно запусти потрібний плеєр.`;
  $('phase').textContent=state.phase==='FINISHED'?(endings[state.status]||state.status):(names[state.phase]||state.phase);
- const discoveryErrors={DISCOVERY_PAGE_CLOSED:'Вкладку пошуку закрито. Для нового пошуку знову відкрий сторінку.',DISCOVERY_PAGE_CRASHED:'Вкладка аварійно завершилась. Почни новий пошук.',DISCOVERY_PAGE_UNRESPONSIVE:'Сторінка не відповідає. Сеанс пошуку завершено; можна спробувати знову.',DISCOVERY_BROWSER_DISCONNECTED:'Зв’язок із браузером втрачено. Почни новий пошук.',DISCOVERY_WORKER_UNRESPONSIVE:'Процес пошуку перевищив граничний час або не відповідав 45 с і був зупинений.',DISCOVERY_BROWSER_CLEANUP_FAILED:'Не вдалося підтвердити закриття браузера. Завантаження не розпочато.',DISCOVERY_NAVIGATION_TIMEOUT:'Сторінка не завантажилась за 15 с. Перевір з’єднання й повтори пошук.',DISCOVERY_NAVIGATION_FAILED:'Не вдалося відкрити сторінку. Перевір адресу та з’єднання.'};
+ const discoveryErrors={
+   PLAYBACK_DEMUXERS_MISSING:'Цьому режиму потрібен FFmpeg із підтримкою MOV і concat. У версії для розробки перевір шлях до медіаінструментів.',
+   PLAYBACK_SOFTWARE_AV1_DECODER_MISSING:'Для цього режиму потрібен FFmpeg із програмним декодером AV1 (libdav1d або libaom-av1).',
+   PLAYBACK_PROTECTED:'Плеєр отримав зашифрований потік. StreamBridge завершив збирання.',
+   PLAYBACK_REMUX_FAILED:'Не вдалося скласти отримані фрагменти. Перевір підтримку MP4, WebM та concat у FFmpeg.',
+   PLAYBACK_DECODE_FAILED:'Зібраний файл не пройшов повне декодування відео та звуку.',
+   CHROME_NOT_FOUND:'Цей режим потребує встановленого Google Chrome для Windows.',
+   PLAYBACK_CLOSED_BEFORE_COMPLETE:'Chrome закрито до отримання всіх фрагментів вибраного ролика. Перевір ідентифікатор і відтвори відео з початку.',
+   PLAYBACK_DURATION_MISMATCH:'Тривалість зібраного файла не відповідає отриманим доріжкам.',
+   PLAYBACK_STORAGE_LIMIT:'Розмір отриманого відео перевищив ліміт тимчасового сховища.',DISCOVERY_PAGE_CLOSED:'Вкладку пошуку закрито. Для нового пошуку знову відкрий сторінку.',DISCOVERY_PAGE_CRASHED:'Вкладка аварійно завершилась. Почни новий пошук.',DISCOVERY_PAGE_UNRESPONSIVE:'Сторінка не відповідає. Сеанс пошуку завершено; можна спробувати знову.',DISCOVERY_BROWSER_DISCONNECTED:'Зв’язок із браузером втрачено. Почни новий пошук.',DISCOVERY_WORKER_UNRESPONSIVE:'Процес пошуку перевищив граничний час або не відповідав 45 с і був зупинений.',DISCOVERY_BROWSER_CLEANUP_FAILED:'Не вдалося підтвердити закриття браузера. Завантаження не розпочато.',DISCOVERY_NAVIGATION_TIMEOUT:'Сторінка не завантажилась за 15 с. Перевір з’єднання й повтори пошук.',DISCOVERY_NAVIGATION_FAILED:'Не вдалося відкрити сторінку. Перевір адресу та з’єднання.'};
  discoveryErrors.DISCOVERY_BROWSER_ISOLATION_FAILED='Вибраний браузер не пройшов перевірку мережевого захисту. Пошук зупинено до відкриття сайту; захист не вимикався.';
  discoveryErrors.DISCOVERY_BROWSER_START_FAILED='Не вдалося запустити браузер пошуку з обов’язковою пісочницею. Захист не вимикався. Установи або онови браузер, у якому відкрито цей інтерфейс (Google Chrome або Microsoft Edge); якщо він уже є, перевір його політики й технічний звіт.';
  discoveryErrors.DISCOVERY_STARTUP_TIMEOUT='Підготовка браузера пошуку не завершилась за 4 хвилини. Спробуй знову; якщо помилка повторюється, збережи технічний звіт.';
@@ -268,8 +288,28 @@ function display(next){
 }
 async function request(path,data){const response=await fetch(path,{signal:AbortSignal.timeout(10000),method:data===undefined?'GET':'POST',headers:{'X-StreamBridge-Key':key,...(data===undefined?{}:{'Content-Type':'application/json'})},...(data===undefined?{}:{body:JSON.stringify(data)})});if(!response.ok){const detail=await response.json().catch(()=>({}));if(detail.error==='UNSUPPORTED_BROWSER')throw new Error('Відкрий StreamBridge у Google Chrome або Microsoft Edge на Windows. Пошук використовує той самий браузер.');throw new Error(response.status===403?'Доступ відхилено (403). Відкрий актуальне посилання з вікна запуску StreamBridge.':response.status===409?'Стан змінився. Онови вибір і спробуй ще раз.':`Запит не виконано (${response.status}).`);}return response.json();}
 async function command(path,data){if(sending||!online)return;const attempt=connectionAttempt;sending=true;controls();try{const next=await request(path,data);if(attempt===connectionAttempt)display(next);}catch(error){if(attempt===connectionAttempt)$('error').textContent=error.message;}finally{sending=false;controls();}}
+function suggestPlaybackId(){
+ try {
+  const u=new URL($('page-url').value.trim());
+  const values=[...u.searchParams.values()];
+  const suggestion=values.length===1?values[0]:values.length===0?u.pathname.split('/').filter(Boolean).pop():'';
+  $('native-source').value=/^[A-Za-z0-9_-]{1,128}$/.test(suggestion||'')?suggestion:'';
+ } catch { $('native-source').value=''; }
+}
+$('page-url').addEventListener('input',suggestPlaybackId);
+$('native-playback-form').addEventListener('submit',event=>{
+ event.preventDefault();
+ if($('native-start').disabled)return;
+ const url=$('page-url').value.trim(),asset=$('native-source').value.trim();
+ if(!$('page-url').reportValidity())return;
+ if(!/^[A-Za-z0-9_-]{1,128}$/.test(asset)){
+  $('error').textContent='Введи ідентифікатор відео: до 128 латинських літер, цифр, дефісів і підкреслень.';
+  return;
+ }
+ catalogRevision=-1;command('/api/chrome-playback',{url,asset});
+});
 $('start-form').addEventListener('submit',event=>{event.preventDefault();if(!state?.workerAlive){catalogRevision=-1;command('/api/start',{url:$('page-url').value.trim()});}});
- $('restart-search').addEventListener('click',()=>{if(!$('restart-search').disabled)$('start-form').requestSubmit();});
+ $('restart-search').addEventListener('click',()=>{if(!$('restart-search').disabled)$(state?.nativePlayback?'native-playback-form':'start-form').requestSubmit();});
 $('variant').addEventListener('change',variantChanged);$('audio').addEventListener('change',controls);
 function pinChoice(){return command('/api/pin',{id:state.discoveryId,revision:selectedRevision,candidate:selectedCandidateId});}
 $('pin-retry').addEventListener('click',pinChoice);

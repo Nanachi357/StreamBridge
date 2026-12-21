@@ -31,6 +31,7 @@ final class LocalUiSession implements AutoCloseable {
     private Object discoveryActivity = Map.of();
     private Object playback = Map.of();
     private DiscoveryBrowser discoveryBrowser;
+    private boolean nativePlayback;
     private String pinRequest="",pinReply="",pinError="";
     private Map<String, Object> review = Map.of(), progress = Map.of();
     private Map<String, Object> mediaSummary = Map.of();
@@ -77,6 +78,7 @@ final class LocalUiSession implements AutoCloseable {
         result.put("catalog", catalog); result.put("review", review); result.put("progress", progress);
         result.put("discoveryActivity", discoveryActivity);
         result.put("playback", playback);
+        result.put("nativePlayback", nativePlayback);
         result.put("discoveryBrowser", discoveryBrowser == null ? "" : discoveryBrowser.argument());
         result.put("cleanupUncertain", cleanupUncertain); result.put("workerAlive", process != null && process.isAlive());
         result.put("fileReady", status.equals("SUCCEEDED") && published != null);
@@ -99,6 +101,17 @@ final class LocalUiSession implements AutoCloseable {
         start(url, DiscoveryBrowser.EDGE);
     }
     synchronized void start(String url, DiscoveryBrowser browser) throws IOException {
+        start(url,browser,launcher,false);
+    }
+    synchronized void startPlayback(String url, String asset) throws IOException {
+        if(asset==null || !asset.matches("[A-Za-z0-9_-]{1,128}"))throw new IllegalArgumentException("INVALID_SOURCE_ID");
+        start(url, DiscoveryBrowser.CHROME, (page, dir, browser) -> {
+            var args = new ArrayList<>(List.of(page, asset, dir.toString(), "--ui"));
+            return LauncherSettings.childJava(ChromePlayback.class, args.toArray(String[]::new))
+                    .redirectErrorStream(true).start();
+        }, true);
+    }
+    private void start(String url,DiscoveryBrowser browser,Launcher launch,boolean nativeMode) throws IOException {
         Objects.requireNonNull(browser);
         if (closing || status.equals("RUNNING") || choosingFolder || process != null && process.isAlive()) throw new IllegalStateException("WORKER_ACTIVE");
         if (url == null || url.length() > 4096) throw new IllegalArgumentException("INVALID_PAGE_URL");
@@ -112,9 +125,10 @@ final class LocalUiSession implements AutoCloseable {
         cancelling = false; cleanupUncertain = false; cleanupConfirmed = false;
         discoveryId = UUID.randomUUID().toString(); downloadId = "";
         discoveryBrowser = browser;
+        nativePlayback = nativeMode;
         status = "RUNNING"; phase = "STARTING"; changed();
         try {
-            process = launcher.launch(url, runDirectory, browser);
+            process = launch.launch(url, runDirectory, browser);
             commands = new BufferedWriter(new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8));
             Process own = process;
             var finished = new java.util.concurrent.CountDownLatch(1); workerFinished = finished;

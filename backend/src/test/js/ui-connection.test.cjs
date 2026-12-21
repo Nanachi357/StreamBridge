@@ -32,20 +32,38 @@ test('preview budgets and compressed manifest exclusions have explicit explanati
 });
 function fixture(hash='',stored='',storageBlocked=false){
  const elements=new Map(),listeners={},requests=[],streams=[];
- function newElement(){return {value:'',hidden:false,textContent:'',disabled:false,children:[],events:{},setAttribute(name,value){this[name]=value;},getAttribute(name){return this[name]||null;},removeAttribute(name){delete this[name];},pause(){this.paused=true;},load(){},replaceChildren(...items){this.value='';this.children=items;},add(item){this.children.push(item);},append(...items){this.children.push(...items);},addEventListener(type,fn){this.events[type]=fn;}};}
+ function newElement(){return {reportValidity(){return true;},value:'',hidden:false,textContent:'',disabled:false,children:[],events:{},setAttribute(name,value){this[name]=value;},getAttribute(name){return this[name]||null;},removeAttribute(name){delete this[name];},pause(){this.paused=true;},load(){},replaceChildren(...items){this.value='';this.children=items;},add(item){this.children.push(item);},append(...items){this.children.push(...items);},addEventListener(type,fn){this.events[type]=fn;}};}
  function element(id){if(!elements.has(id))elements.set(id,newElement());return elements.get(id);}
  const location={hash,pathname:'/'};
  const state={version:0,phase:'IDLE',status:'IDLE',workerAlive:false,catalog:{revision:0,candidates:[]}};
- const context={document:{getElementById:element,createElement:newElement},location,
+ const context={URL,document:{getElementById:element,createElement:newElement},location,
   history:{replaceState(){location.hash='';}},sessionStorage:{getItem(){if(storageBlocked)throw Error('blocked');return stored;},setItem(_,value){if(storageBlocked)throw Error('blocked');stored=value;}},
   window:{addEventListener(type,fn){listeners[type]=fn;}},Option:function(text,value){this.textContent=text;this.value=value;},AbortSignal,
   fetch:async(url,options)=>{requests.push({url,options});if(url==='/api/start'&&state.rejectBrowser)return{ok:false,status:400,json:async()=>({error:'UNSUPPORTED_BROWSER'})};if(url==='/api/pin'&&!state.rejectPin){const data=JSON.parse(options.body);state.catalog={...state.catalog,revision:state.catalog.revision+1,pinnedCandidateId:data.candidate};}return{ok:options.headers['X-StreamBridge-Key']==='valid'&&!(url==='/api/pin'&&state.rejectPin),status:403,json:async()=>JSON.parse(JSON.stringify(state))};},
   EventSource:class{constructor(){this.listeners={};streams.push(this);}close(){this.closed=true;}addEventListener(type,fn){this.listeners[type]=fn;}},
  };
  vm.runInNewContext(code,context);
+ element('native-playback-form').requestSubmit=()=>element('native-playback-form').events.submit({preventDefault(){}});
  element('start-form').requestSubmit=()=>element('start-form').events.submit({preventDefault(){}});
  return {element,location,listeners,requests,streams,state,change(value){location.hash='#'+value;listeners.hashchange();},emit(stream=streams.at(-1)){stream.listeners.state({data:JSON.stringify(state)});}};
 }
+
+test('native playback takes a confirmed opaque id, reports received bytes and retries the same mode',async()=>{
+ const f=fixture('#valid');await tick();f.emit();
+ const page=f.element('page-url'), id=f.element('native-source');
+ page.value='https://media.example/watch?item=clip-27';page.events.input();assert.equal(id.value,'clip-27');
+ page.value+='&page=2';page.events.input();assert.equal(id.value,'');
+ id.value='clip-27';f.element('native-playback-form').requestSubmit();await tick();
+ assert.deepEqual(JSON.parse(f.requests.at(-1).options.body),{url:page.value,asset:'clip-27'});
+ assert.equal(f.requests.at(-1).url,'/api/chrome-playback');
+ Object.assign(f.state,{nativePlayback:true,workerAlive:true,status:'RUNNING',phase:'NATIVE_PLAYBACK',progress:{bytes:2097152}});f.emit();
+ assert.equal(f.element('selection-panel').hidden,true);assert.equal(f.element('native-start').disabled,true);
+ assert.match(f.element('numbers').textContent,/2.0 MiB/);
+ Object.assign(f.state,{workerAlive:false,status:'FAILED',phase:'FINISHED'});f.emit();
+ id.value='bad/id';f.element('restart-search').events.click();await tick();assert.match(f.element('error').textContent,/ідентифікатор/);
+ id.value='clip-27';f.element('restart-search').events.click();await tick();
+ assert.equal(f.requests.filter(r=>r.url==='/api/chrome-playback').length,2);
+});
 
 test('segment percentage never claims the completed file; later stages are indeterminate',async()=>{
  const f=fixture('#valid');await tick();

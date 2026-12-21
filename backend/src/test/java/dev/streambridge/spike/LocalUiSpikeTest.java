@@ -77,6 +77,16 @@ class LocalUiSpikeTest {
         launch();
         assertEquals("edge",UiProtocol.object(get("/api/state",app.key()).body()).get("discoveryBrowser"));
     }
+    @Test void nativePlaybackValidatesSourceAndHonorsTheActiveWorkerAndOrigin() throws Exception {
+        var input = Map.of("url","https://example.org/watch","asset","clip-1");
+        assertEquals(403,post("/api/chrome-playback",input,"https://other.example",app.key()).statusCode());
+        assertEquals(400,post("/api/chrome-playback",Map.of("url","file:///private","asset","clip-1")).statusCode());
+        assertEquals(400,post("/api/chrome-playback",Map.of("url","https://example.org","asset","../other")).statusCode());
+        assertEquals("IDLE",session.snapshot().get("status"));
+        launch();
+        assertEquals(409,post("/api/chrome-playback",input).statusCode());
+        assertEquals(false,session.snapshot().get("nativePlayback"));
+    }
     @Test void edgeRequestChoosesEdgeDespiteChromeToken() throws Exception {
         launch(); assertEquals(DiscoveryBrowser.EDGE,launchedBrowser);
         assertEquals("edge",UiProtocol.object(get("/api/state",app.key()).body()).get("discoveryBrowser"));

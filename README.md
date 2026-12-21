@@ -53,6 +53,17 @@ paywalls, CAPTCHA and access-control bypasses are outside the project scope.
   to 256 KiB when the browser reports their size. Transfer limits are 8 MiB per
   reply, 512 MiB total and 10,000 media segments. The wire fields follow the
   [community protocol definitions](https://github.com/LuanRT/googlevideo/tree/5919ac856c999092e45ab500f526c7e0ff15b413/protos/video_streaming).
+- On Windows, development builds also offer **Зберегти з відтворення у звичайному Chrome**.
+  Enter the public page URL, confirm the media ID and play the video from the beginning.
+  This mode opens an isolated Google Chrome profile. The player makes its normal requests.
+  StreamBridge reads Chrome events through a local pipe in memory and stages only media
+  fragments for the confirmed ID. It saves an MP4 after receiving continuous video
+  and audio tracks. Closing Chrome early or cancelling discards temporary media.
+  This mode handles finite, clear SABR/UMP media and requires FFmpeg with the MOV, Matroska
+  and concat demuxers and the MP4 muxer. AV1 video also requires a software decoder (libdav1d or libaom-av1).
+  A session accepts up to 4 GiB of selected fragments and 30,000 fragment files.
+  Set `STREAMBRIDGE_FFMPEG_DIR` to the directory containing those FFmpeg and FFprobe
+  executables when the default media tools lack these features.
 - Search continues until selection, cancellation or a browser lifecycle/error
   event ends it. There is no three-minute observation limit or cumulative
   24-playlist stop. Bounded caches and individual request timeouts still apply;
