@@ -53,6 +53,64 @@ class ChromePlaybackTest {
         assertEquals(0,fragments.bytes());
     }
 
+    private static final String HEADER = """
+            {"constants":{"logEventTypes":{"HTTP_TRANSACTION_READ_RESPONSE_HEADERS":1,"URL_REQUEST_JOB_FILTERED_BYTES_READ":2,"REQUEST_ALIVE":3},"logSourceType":{"URL_REQUEST":9}},
+            "events":[
+            """;
+
+    private static String response(int id, String mime, byte[] body) {
+        String source = "\"source\":{\"id\":" + id + ",\"type\":9},\"type\":";
+        return "{\"params\":{\"headers\":[\"HTTP/1.1 200 OK\",\"content-type: " + mime + "\"]}," + source + "1},\n"
+                + "{\"params\":{\"byte_count\":" + body.length + ",\"bytes\":\""
+                + Base64.getEncoder().encodeToString(body) + "\"}," + source + "2},\n"
+                + "{\"phase\":2," + source + "3},\n";
+    }
+
+    @Test void filtersBeforePersistingAndHandlesChunkedInputWithoutAnEventFile() throws Exception {
+        byte[] unrelated = text("private response - must never be saved");
+        byte[] video = concat(format(1,true,2000),segment(1,0,new byte[]{1}),segment(1,1,new byte[]{2}));
+        byte[] audio = concat(format(2,false,2000),segment(2,0,new byte[]{3}),segment(2,1,new byte[]{4}));
+        String stream = HEADER + response(123,"text/html",unrelated) +
+                response(9,"application/vnd.yt-ump",video) + response(11,"application/vnd.yt-ump",audio);
+        var bytes = new ByteArrayInputStream(text(stream)) {
+            @Override public int read(byte[] b, int off, int len) { return super.read(b, off, Math.min(len,7)); }
+        };
+        var fragments = new PlayedFragments("own-video",temp);
+        var totals = new ArrayList<Long>();
+        new PlaybackResponses(totals::add).read(bytes,fragments);
+        assertNotNull(fragments.complete());
+        assertEquals(List.of(2L,4L),totals);
+        try (var files = Files.list(temp)) {
+            var stored = files.toList();
+            assertEquals(4,stored.size());
+            for (Path f : stored) {
+                assertTrue(f.getFileName().toString().startsWith("part-"));
+                assertEquals(1,Files.size(f));
+            }
+        }
+    }
+
+    @Test void typedDenialStopsCaptureWhileAnUnrelatedHttpErrorIsIgnored() throws Exception {
+        var fragments = new PlayedFragments("own-video",temp);
+        String event = response(1,"application/vnd.yt-ump",new byte[0]).replace("200 OK","403 Forbidden");
+        var failure = assertThrows(IOException.class, () -> new PlaybackResponses().read(
+                new ByteArrayInputStream(text(HEADER + event)),fragments));
+        assertEquals("SABR_SERVER_REFUSED",failure.getMessage());
+        var unrelated = assertThrows(IOException.class, () -> new PlaybackResponses().read(
+                new ByteArrayInputStream(text(HEADER + event.replace("application/vnd.yt-ump","text/html"))),fragments));
+        assertEquals("PLAYBACK_CLOSED_BEFORE_COMPLETE",unrelated.getMessage());
+        assertEquals(0,fragments.bytes());
+    }
+
+    @Test void differentAssetAndEarlyBrowserCloseLeaveNoSavedMedia() throws Exception {
+        byte[] body = concat(format(1,true,2000),segment(1,0,new byte[]{1}),segment(1,1,new byte[]{2}));
+        var fragments = new PlayedFragments("another-video",temp);
+        var failure = assertThrows(IOException.class, () -> new PlaybackResponses().read(
+                new ByteArrayInputStream(text(HEADER + response(1,"application/vnd.yt-ump",body))),fragments));
+        assertEquals("PLAYBACK_CLOSED_BEFORE_COMPLETE",failure.getMessage());
+        assertEquals(0,fragments.bytes());
+    }
+
     @Test void frameRateSwitchCanChangeDeclaredEndButCannotBridgeAMissingSegment() throws Exception {
         byte[] init = {1}, data = {2};
         var fragments = new PlayedFragments("own-video",temp);
