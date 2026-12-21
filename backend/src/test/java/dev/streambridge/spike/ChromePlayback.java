@@ -74,31 +74,34 @@ public final class ChromePlayback {
         Runtime.getRuntime().addShutdownHook(shutdown);
         try {
             var assembly = new PlaybackAssembly(root, tools);
-            PlayedFragments fragments;
-            assembly.checkContainers();
-            try (var gateway = new BrowserNetworkProxy(); var pipe = new PlaybackPipe()) {
-                Process browser = openBrowser(page, root, gateway, pipe);
-                owner.set(browser);
-                try {
-                    fragments = new PlayedFragments(asset, root);
-                    pipe.connect(browser);
-                    UiProtocol.emit("phase", "NATIVE_PLAYBACK");
-                    var reader = new PlaybackResponses(bytes ->
-                            UiProtocol.emit("progress", Map.of("completed", 0, "total", 0, "bytes", bytes)));
-                    reader.read(pipe, fragments);
-                } finally {
-                    stopBrowser(browser);
-                    owner.set(null);
+            Path verified;
+            try (var checks = new PlaybackChecks(root, assembly)) {
+                PlayedFragments fragments;
+                assembly.checkContainers();
+                try (var gateway = new BrowserNetworkProxy(); var pipe = new PlaybackPipe()) {
+                    Process browser = openBrowser(page, root, gateway, pipe);
+                    owner.set(browser);
+                    try {
+                        fragments = new PlayedFragments(asset, root, checks::add);
+                        pipe.connect(browser);
+                        UiProtocol.emit("phase", "NATIVE_PLAYBACK");
+                        var reader = new PlaybackResponses(bytes ->
+                                UiProtocol.emit("progress", Map.of("completed", 0, "total", 0, "bytes", bytes)));
+                        reader.read(pipe, fragments);
+                    } finally {
+                        stopBrowser(browser);
+                        owner.set(null);
+                    }
                 }
+                var pair = fragments.complete();
+                if (pair == null) throw new IOException("PLAYBACK_INCOMPLETE");
+                System.out.printf(Locale.ROOT, "Collected video %d ms (%d parts), audio %d ms (%d parts). Verifying.%n",
+                        pair.video().end(), pair.video().parts().size(), pair.audio().end(), pair.audio().parts().size());
+                int parts = pair.video().parts().size() + pair.audio().parts().size();
+                UiProtocol.emit("progress", Map.of("completed", parts, "total", parts, "bytes", fragments.bytes()));
+                UiProtocol.emit("phase", "REMUXING");
+                verified = assembly.assemble(fragments, pair, checks);
             }
-            var pair = fragments.complete();
-            if (pair == null) throw new IOException("PLAYBACK_INCOMPLETE");
-            System.out.printf(Locale.ROOT, "Collected video %d ms (%d parts), audio %d ms (%d parts). Verifying.%n",
-                    pair.video().end(), pair.video().parts().size(), pair.audio().end(), pair.audio().parts().size());
-            int parts = pair.video().parts().size() + pair.audio().parts().size();
-            UiProtocol.emit("progress", Map.of("completed", parts, "total", parts, "bytes", fragments.bytes()));
-            UiProtocol.emit("phase", "REMUXING");
-            Path verified = assembly.assemble(fragments, pair);
             return publishVerified(root, verified, folder);
         } finally {
             boolean interrupted = Thread.interrupted();

@@ -252,6 +252,7 @@ function display(next){
    PLAYBACK_SOFTWARE_AV1_DECODER_MISSING:'Для цього режиму потрібен FFmpeg із програмним декодером AV1 (libdav1d або libaom-av1).',
    PLAYBACK_PROTECTED:'Плеєр отримав зашифрований потік. StreamBridge завершив збирання.',
    PLAYBACK_REMUX_FAILED:'Не вдалося скласти отримані фрагменти. Перевір підтримку MP4, WebM та concat у FFmpeg.',
+   PLAYBACK_PACKET_MISMATCH:'Пакети зібраного MP4 відрізняються від перевірених фрагментів. Файл не збережено.',
    PLAYBACK_DECODE_FAILED:'Зібраний файл не пройшов повне декодування відео та звуку.',
    CHROME_NOT_FOUND:'Цей режим потребує встановленого Google Chrome для Windows.',
    PLAYBACK_CLOSED_BEFORE_COMPLETE:'Chrome закрито до отримання всіх фрагментів вибраного ролика. Перевір ідентифікатор і відтвори відео з початку.',

@@ -164,7 +164,8 @@ class ChromePlaybackTest {
         var assembly = new PlaybackAssembly(temp,tools);
         assembly.checkContainers();
         assembly.checkSoftwareDecoder();
-        var fragments = new PlayedFragments("own-video",temp);
+        var checks = new PlaybackChecks(temp, assembly);
+        var fragments = new PlayedFragments("own-video",temp,checks::add);
         for (int id : List.of(1,2)) {
             boolean video = id == 1;
             Path file = temp.resolve("fixture-" + id + ".mp4");
@@ -187,7 +188,14 @@ class ChromePlaybackTest {
             fragments.accept(concat(format(id,video,2000),segment(id,0,Arrays.copyOf(media,split)),
                     segment(id,1,Arrays.copyOfRange(media,split,media.length))));
         }
-        Path file = assembly.assemble(fragments,fragments.complete());
+        Path file;
+        try (checks) {
+            file = assembly.assemble(fragments,fragments.complete(),checks);
+        }
+        assertTrue(Files.exists(temp.resolve("final.hash")));
+        assertFalse(Files.exists(temp.resolve("decode.log")), "both grouped decodes should match the final MP4");
+        assembly.verify(file,2000,2000);
+        assertTrue(Files.exists(temp.resolve("decode.log")));
         assertTrue(Files.size(file)>100);
         assertTrue(Files.readString(temp.resolve("streams.json")).contains("\"av1\""));
         assertTrue(Files.readString(temp.resolve("streams.json")).contains("\"aac\""));
