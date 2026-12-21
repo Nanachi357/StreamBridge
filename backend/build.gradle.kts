@@ -172,6 +172,13 @@ dependencies {
     add(pilot.implementationConfigurationName, "tools.jackson.core:jackson-databind")
 }
 val pilotLibraries = configurations.named(pilot.runtimeClasspathConfigurationName)
+tasks.register<JavaExec>("saveChromePlayback") {
+    group = "application"
+    description = "Save a complete played UMP asset from an isolated native Chrome session on Windows."
+    classpath = pilot.runtimeClasspath
+    mainClass.set("dev.streambridge.spike.ChromePlayback")
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+}
 val pilotJar = tasks.register<Jar>("pilotJar") {
     inputs.property("releaseVersion", project.version.toString())
     archiveFileName.set("streambridge.jar")

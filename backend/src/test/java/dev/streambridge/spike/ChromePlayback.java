@@ -1,0 +1,186 @@
+package dev.streambridge.spike;
+
+import java.io.*;
+import java.net.URI;
+import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.*;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+/** Capture one playback in an isolated native browser profile with no debugging endpoint. */
+public final class ChromePlayback {
+    public static void main(String[] args) {
+        boolean ui = args.length == 4 && args[3].equals("--ui");
+        if (!ui && args.length != 3) {
+            System.err.println("Usage: ChromePlayback <public page URL> <media asset ID> <existing output directory>");
+            System.exit(2);
+        }
+        if (ui) listenForCancellation(Thread.currentThread());
+        try {
+            if (!System.getProperty("os.name").startsWith("Windows")) throw new IOException("PLAYBACK_REQUIRES_WINDOWS_CHROME");
+            String tools = LauncherSettings.environment(LauncherSettings.file(), System.getenv()).get("STREAMBRIDGE_FFMPEG_DIR");
+            Path saved = save(URI.create(args[0]), args[1], Path.of(args[2]), Path.of(tools));
+            if (ui) {
+                UiProtocol.emit("file", saved.toString());
+                UiProtocol.emit("cleanupComplete", true);
+                UiProtocol.emit("terminal", "SUCCESS");
+            } else {
+                System.out.println("Saved " + saved);
+            }
+        } catch (Exception failure) {
+            String code = failure.getMessage();
+            if (code == null || !code.matches("[A-Z][A-Z0-9_]{1,80}")) code = "PLAYBACK_FAILED";
+            if (ui) {
+                UiProtocol.emit(code.equals("PLAYBACK_CLEANUP_FAILED") ? "cleanupUncertain" : "cleanupComplete", true);
+                if (failure instanceof InterruptedException || failure instanceof InterruptedIOException ||
+                        Thread.currentThread().isInterrupted()) {
+                    UiProtocol.emit("terminal", "CANCELLED");
+                    return;
+                }
+                UiProtocol.emit("error", code);
+                UiProtocol.emit("terminal", "FAILED");
+            } else {
+                System.err.println(code);
+            }
+            System.exit(1);
+        }
+    }
+
+    private static void listenForCancellation(Thread worker) {
+        Thread.ofVirtual().name("playback-cancel").start(() -> {
+            try (var input = new BufferedReader(new InputStreamReader(System.in))) {
+                String line;
+                while ((line = input.readLine()) != null && !line.equals("cancel")) {
+                    // Ignore other UI commands. Closing the control channel also cancels the worker.
+                }
+            } catch (IOException ignored) {
+                // Treat loss of the parent like an explicit cancellation.
+            } finally {
+                worker.interrupt();
+            }
+        });
+    }
+
+    static Path save(URI page, String asset, Path destination, Path tools) throws Exception {
+        PublicWebPolicy.check(page);
+        Path folder = OutputFiles.checkedDirectory(destination);
+        Path root = Files.createTempDirectory(OutputFiles.workRoot(), "chrome-playback-");
+        var owner = new AtomicReference<Process>();
+        var shutdown = new Thread(() -> {
+            stopBrowser(owner.get());
+            try { clean(root); } catch (IOException ignored) { }
+        });
+        Runtime.getRuntime().addShutdownHook(shutdown);
+        try {
+            var assembly = new PlaybackAssembly(root, tools);
+            PlayedFragments fragments;
+            assembly.checkContainers();
+            try (var gateway = new BrowserNetworkProxy(); var pipe = new PlaybackPipe()) {
+                Process browser = openBrowser(page, root, gateway, pipe);
+                owner.set(browser);
+                try {
+                    fragments = new PlayedFragments(asset, root);
+                    pipe.connect(browser);
+                    UiProtocol.emit("phase", "NATIVE_PLAYBACK");
+                    var reader = new PlaybackResponses(bytes ->
+                            UiProtocol.emit("progress", Map.of("completed", 0, "total", 0, "bytes", bytes)));
+                    reader.read(pipe, fragments);
+                } finally {
+                    stopBrowser(browser);
+                    owner.set(null);
+                }
+            }
+            var pair = fragments.complete();
+            if (pair == null) throw new IOException("PLAYBACK_INCOMPLETE");
+            System.out.printf(Locale.ROOT, "Collected video %d ms (%d parts), audio %d ms (%d parts). Verifying.%n",
+                    pair.video().end(), pair.video().parts().size(), pair.audio().end(), pair.audio().parts().size());
+            int parts = pair.video().parts().size() + pair.audio().parts().size();
+            UiProtocol.emit("progress", Map.of("completed", parts, "total", parts, "bytes", fragments.bytes()));
+            UiProtocol.emit("phase", "REMUXING");
+            Path verified = assembly.assemble(fragments, pair);
+            return publishVerified(root, verified, folder);
+        } finally {
+            boolean interrupted = Thread.interrupted();
+            try {
+                clean(root);
+            } finally {
+                try { Runtime.getRuntime().removeShutdownHook(shutdown); }
+                catch (IllegalStateException shutdownStarted) { /* The hook owns cleanup during JVM shutdown. */ }
+                if (interrupted) Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    static Path publishVerified(Path job, Path verified, Path folder) throws IOException {
+        if (!verified.equals(job.resolve("video.mp4")) || folder.startsWith(job)) throw new IOException("INVALID_OUTPUT_PATH");
+        // The destination copy is still private. Finish cleaning this job before publishing.
+        return OutputFiles.publish(verified, folder, Thread.currentThread()::isInterrupted, (partial, target) -> {
+            clean(job);
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+            return OutputFiles.moveCompleted(partial, target);
+        });
+    }
+
+    private static Process openBrowser(URI page, Path root, BrowserNetworkProxy gateway, PlaybackPipe pipe) throws IOException {
+        var args = new ArrayList<>(List.of(chrome().toString(), "--user-data-dir=" + root.resolve("profile"), "--incognito",
+                "--disable-extensions", "--disable-sync", "--disable-background-mode", "--no-first-run",
+                "--no-default-browser-check", "--proxy-server=" + gateway.endpoint(), "--proxy-bypass-list=<-loopback>",
+                "--log-net-log=" + pipe.name, "--net-log-capture-mode=Everything"));
+        args.addAll(BrowserNetworkProxy.CHROMIUM_NETWORK_ARGUMENTS);
+        if ("1".equals(System.getenv("STREAMBRIDGE_PLAYBACK_MUTED_TEST"))) {
+            args.addAll(List.of("--mute-audio", "--autoplay-policy=no-user-gesture-required"));
+        }
+        args.add(page.toASCIIString());
+        return new ProcessBuilder(args).redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+    }
+
+    private static Path chrome() throws IOException {
+        for (String key : List.of("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")) {
+            String directory = System.getenv(key);
+            if (directory != null) {
+                Path file = Path.of(directory, "Google", "Chrome", "Application", "chrome.exe");
+                if (Files.isRegularFile(file)) return file;
+            }
+        }
+        throw new IOException("CHROME_NOT_FOUND");
+    }
+
+    private static void stopBrowser(Process browser) {
+        if (browser == null) return;
+        var children = browser.descendants().toList();
+        browser.destroy();
+        try { browser.waitFor(2, TimeUnit.SECONDS); }
+        catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+        for (var child : children) if (child.isAlive()) child.destroyForcibly();
+        if (browser.isAlive()) browser.destroyForcibly();
+    }
+
+    private static void clean(Path root) throws IOException {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                if (Files.notExists(root)) return;
+                Files.walkFileTree(root, new SimpleFileVisitor<>() {
+                    @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
+                        Files.deleteIfExists(file);
+                        return FileVisitResult.CONTINUE;
+                    }
+                    @Override public FileVisitResult postVisitDirectory(Path dir, IOException error) throws IOException {
+                        if (error != null) throw error;
+                        Files.deleteIfExists(dir);
+                        return FileVisitResult.CONTINUE;
+                    }
+                });
+                return;
+            } catch (IOException failure) {
+                if (attempt >= 19) throw new IOException("PLAYBACK_CLEANUP_FAILED", failure);
+                try { Thread.sleep(300); }
+                catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("PLAYBACK_CLEANUP_FAILED", interrupted);
+                }
+            }
+        }
+    }
+}

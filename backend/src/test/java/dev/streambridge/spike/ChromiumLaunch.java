@@ -31,9 +31,7 @@ final class ChromiumLaunch {
             // Full Chrome uses webrtc-ip-handling-policy; the similarly named
             // force-webrtc-ip-handling-policy switch does not protect this binary.
             // Keep the real UDP/TURN receiver regression test when upgrading Chromium.
-            args.add("--disable-quic");
-            args.add("--webrtc-ip-handling-policy=disable_non_proxied_udp");
-            args.add("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1");
+            args.addAll(BrowserNetworkProxy.CHROMIUM_NETWORK_ARGUMENTS);
         }
         options.setArgs(args);
         return chromium.launch(options);

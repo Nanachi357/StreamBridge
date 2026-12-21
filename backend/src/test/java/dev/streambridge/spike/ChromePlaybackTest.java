@@ -111,6 +111,25 @@ class ChromePlaybackTest {
         assertEquals(0,fragments.bytes());
     }
 
+    @Test void publicationPreservesExistingFileAndCleansOnlyTheJobDirectory() throws Exception {
+        Path job = Files.createDirectory(temp.resolve("job")), output = Files.createDirectory(temp.resolve("out"));
+        Files.writeString(job.resolve("part-1"),"temporary fragment");
+        Files.writeString(output.resolve("video.mp4"),"existing");
+        Path saved = ChromePlayback.publishVerified(job,Files.writeString(job.resolve("video.mp4"),"completed"),output);
+        assertEquals(output.resolve("video (1).mp4"),saved);
+        assertEquals("completed",Files.readString(saved));
+        assertEquals("existing",Files.readString(output.resolve("video.mp4")));
+        assertFalse(Files.exists(job));
+    }
+
+    @Test void hardwareOnlyAv1EntriesDoNotQualifyAsASoftwareDecoder() throws Exception {
+        var hardware = List.of(" V....D av1 AV1", " V..... av1_cuvid AV1 hardware decoder", " V..... av1_qsv AV1");
+        var failure = assertThrows(IOException.class, () -> PlaybackAssembly.softwareDecoder(hardware));
+        assertEquals("PLAYBACK_SOFTWARE_AV1_DECODER_MISSING", failure.getMessage());
+        assertEquals("libdav1d", PlaybackAssembly.softwareDecoder(List.of(" V....D libaom-av1 AV1", " V..... libdav1d AV1")));
+        assertEquals("libaom-av1", PlaybackAssembly.softwareDecoder(List.of(" V....D libaom-av1 AV1")));
+    }
+
     @Test void frameRateSwitchCanChangeDeclaredEndButCannotBridgeAMissingSegment() throws Exception {
         byte[] init = {1}, data = {2};
         var fragments = new PlayedFragments("own-video",temp);
@@ -138,4 +157,41 @@ class ChromePlaybackTest {
         assertEquals(pair.audio().parts().getFirst().format(),pair.audio().parts().getLast().format());
     }
 
+    @Test void softwareDecodesAnOwnedAv1VideoWithAnIndependentlyReceivedAudioTrack() throws Exception {
+        String configured = System.getenv().getOrDefault("STREAMBRIDGE_FIXTURE_FFMPEG_DIR", System.getenv("STREAMBRIDGE_FFMPEG_DIR"));
+        assumeTrue(configured != null, "requires FFmpeg media fixture tools");
+        Path tools = Path.of(configured);
+        var assembly = new PlaybackAssembly(temp,tools);
+        assembly.checkContainers();
+        assembly.checkSoftwareDecoder();
+        var fragments = new PlayedFragments("own-video",temp);
+        for (int id : List.of(1,2)) {
+            boolean video = id == 1;
+            Path file = temp.resolve("fixture-" + id + ".mp4");
+            var command = new ArrayList<>(List.of(tools.resolve("ffmpeg.exe").toString(),"-nostdin","-v","error",
+                    "-f","lavfi","-i",video ? "testsrc2=size=64x48:rate=5" : "sine=frequency=523:sample_rate=48000",
+                    "-t","2"));
+            command.addAll(video ? List.of("-c:v","libaom-av1","-cpu-used","8","-g","30") : List.of("-c:a","aac"));
+            command.addAll(List.of("-movflags","+empty_moov+frag_keyframe+default_base_moof",file.toString()));
+            HlsDownloadSpike.runChecked(command,temp.resolve("generate.log"),30000);
+            byte[] media = Files.readAllBytes(file);
+            var boxes = ByteBuffer.wrap(media);
+            int split = -1;
+            while (boxes.remaining() >= 8) {
+                int offset = boxes.position(), size = boxes.getInt(), type = boxes.getInt();
+                assertTrue(size >= 8 && size <= media.length-offset);
+                if (type == 0x6d6f6f66) { split=offset; break; } // moof
+                boxes.position(offset+size);
+            }
+            assertTrue(split > 0);
+            fragments.accept(concat(format(id,video,2000),segment(id,0,Arrays.copyOf(media,split)),
+                    segment(id,1,Arrays.copyOfRange(media,split,media.length))));
+        }
+        Path file = assembly.assemble(fragments,fragments.complete());
+        assertTrue(Files.size(file)>100);
+        assertTrue(Files.readString(temp.resolve("streams.json")).contains("\"av1\""));
+        assertTrue(Files.readString(temp.resolve("streams.json")).contains("\"aac\""));
+        var missingAudio = assertThrows(IOException.class, () -> assembly.verify(temp.resolve("fixture-1.mp4"),2000,2000));
+        assertEquals("PLAYBACK_TRACK_COUNT",missingAudio.getMessage());
+    }
 }

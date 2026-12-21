@@ -62,6 +62,11 @@ final class BrowserNetworkProxy implements AutoCloseable {
                 .map(address -> new InetSocketAddress(address, port)).toList();
     }
 
+    // Chrome and Playwright must use the same restrictions on DNS, QUIC and non-proxied WebRTC.
+    static final List<String> CHROMIUM_NETWORK_ARGUMENTS = List.of(
+            "--disable-quic", "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+            "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1");
+
     String endpoint() {
         if (closed) throw new IllegalStateException("Browser network gateway closed");
         return "socks5://127.0.0.1:" + listener.getLocalPort();
