@@ -28,6 +28,12 @@ final class PlayedFragments {
     private final Map<Slice, byte[]> prefixes = new HashMap<>();
     interface Listener { void received(Part part, Path init); }
     private final Listener onPart;
+    private final Set<Format> excluded = new HashSet<>();
+    private final int height;
+    private boolean targetSeen, videoBeginning;
+    int height() { return height; }
+    boolean targetSeen() { return targetSeen; }
+    boolean videoBeginning() { return videoBeginning; }
     private final String asset;
     private final Path directory;
     private final Map<String, Format> formats = new HashMap<>();
@@ -42,6 +48,11 @@ final class PlayedFragments {
     }
 
     PlayedFragments(String asset, Path directory, Listener onPart) {
+        this(asset, directory, onPart, 0);
+    }
+
+    PlayedFragments(String asset, Path directory, Listener onPart, int height) {
+        this.height = height;
         this.onPart = onPart;
         if (!asset.matches("[a-zA-Z0-9_-]{1,128}")) throw new IllegalArgumentException("INVALID_SOURCE_ID");
         this.asset = asset;
@@ -104,7 +115,7 @@ final class PlayedFragments {
                 if (receiving.containsKey(id)) throw fail("PLAYBACK_INCOMPLETE_FRAGMENT");
                 if (!asset.equals(h.text(2))) continue;
                 var format=formats.get(identity(h,13));
-                if (format==null) continue;
+                if (format==null || excluded.contains(format)) continue;
                 if (id>255 || h.value(7)>0 || h.value(18)>=0) throw fail("PLAYBACK_PARTIAL_FRAGMENT");
                 int length=h.integer(14);
                 if(length<1 || length>MAX_RESPONSE) throw fail("PLAYBACK_FRAGMENT_LIMIT");
@@ -157,6 +168,18 @@ final class PlayedFragments {
     private void save(Receiving r) throws IOException {
         var h=r.header;
         boolean isInit=h.value(8)==1;
+        if (height != 0 && r.format.video()) {
+            if (isInit) {
+                if (!r.format.mime.startsWith("video/mp4") || SabrMp4.videoHeight(r.bytes.toByteArray()) != height) {
+                    if (init.containsKey(r.format)) throw fail("PLAYBACK_FORMAT_CHANGED");
+                    excluded.add(r.format);
+                    return;
+                }
+            } else if (!init.containsKey(r.format)) {
+                // Never admit unclassified media to the seek timeline.
+                return;
+            }
+        }
         var track=tracks.computeIfAbsent(r.format,unused->new TreeMap<>());
         long start=h.value(11), duration=h.value(12);
         if (!isInit && (start<0 || duration<=0 || start>r.format.end || duration>r.format.end-start+3))
@@ -175,6 +198,10 @@ final class PlayedFragments {
         else {
             var part = new Part(r.format, start, duration, file);
             track.put(start, part);
+            if (r.format.video()) {
+                targetSeen = true;
+                if (start <= 1) videoBeginning = true;
+            }
             if (init.containsKey(r.format)) onPart.received(part, init.get(r.format));
             if (Math.abs(start + duration - r.format.end) <= 3) {
                 if (r.format.video()) videoTail = true;

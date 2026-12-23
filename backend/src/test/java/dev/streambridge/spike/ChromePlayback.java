@@ -13,16 +13,25 @@ public final class ChromePlayback {
     public static void main(String[] args) {
         boolean accelerate = args.length > 3 && args[args.length - 1].equals("--accelerate");
         int count = args.length - (accelerate ? 1 : 0);
+        int height = 0;
+        if (count > 3 && args[count - 1].startsWith("--height=")) {
+            try {
+                height = parseHeight(args[--count].substring("--height=".length()));
+            } catch (IllegalArgumentException invalid) {
+                System.err.println(invalid.getMessage());
+                System.exit(2);
+            }
+        }
         boolean ui = count == 4 && args[3].equals("--ui");
         if (!ui && count != 3) {
-            System.err.println("Usage: ChromePlayback <public page URL> <media asset ID> <existing output directory> [--accelerate]");
+            System.err.println("Usage: ChromePlayback <public page URL> <media asset ID> <existing output directory> [--height=720|1080] [--accelerate]");
             System.exit(2);
         }
         if (ui) listenForCancellation(Thread.currentThread());
         try {
             if (!System.getProperty("os.name").startsWith("Windows")) throw new IOException("PLAYBACK_REQUIRES_WINDOWS_CHROME");
             String tools = LauncherSettings.environment(LauncherSettings.file(), System.getenv()).get("STREAMBRIDGE_FFMPEG_DIR");
-            Path saved = save(URI.create(args[0]), args[1], Path.of(args[2]), Path.of(tools), accelerate);
+            Path saved = save(URI.create(args[0]), args[1], Path.of(args[2]), Path.of(tools), accelerate, height);
             if (ui) {
                 UiProtocol.emit("file", saved.toString());
                 UiProtocol.emit("cleanupComplete", true);
@@ -49,6 +58,15 @@ public final class ChromePlayback {
         }
     }
 
+    static int parseHeight(String value) {
+        return switch (value) {
+            case "auto" -> 0;
+            case "720" -> 720;
+            case "1080" -> 1080;
+            default -> throw new IllegalArgumentException("INVALID_PLAYBACK_QUALITY");
+        };
+    }
+
     private static void listenForCancellation(Thread worker) {
         Thread.ofVirtual().name("playback-cancel").start(() -> {
             try (var input = new BufferedReader(new InputStreamReader(System.in))) {
@@ -64,7 +82,7 @@ public final class ChromePlayback {
         });
     }
 
-    static Path save(URI page, String asset, Path destination, Path tools, boolean accelerate) throws Exception {
+    static Path save(URI page, String asset, Path destination, Path tools, boolean accelerate, int height) throws Exception {
         PublicWebPolicy.check(page);
         Path folder = OutputFiles.checkedDirectory(destination);
         Path root = Files.createTempDirectory(OutputFiles.workRoot(), "chrome-playback-");
@@ -87,12 +105,19 @@ public final class ChromePlayback {
                         fragments = new PlayedFragments(asset, root, (part, init) -> {
                             checks.add(part, init);
                             if (seek != null) seek.add(part);
-                        });
+                        }, height);
                         pipe.connect(browser);
                         UiProtocol.emit("phase", "NATIVE_PLAYBACK");
-                        var reader = new PlaybackResponses(bytes ->
-                                UiProtocol.emit("progress", seek == null ? Map.of("completed", 0, "total", 0, "bytes", bytes)
-                                    : seek.progress(bytes)), seek);
+                        var reader = new PlaybackResponses(bytes -> {
+                            var data = new HashMap<String, Long>(seek == null
+                                    ? Map.of("completed", 0L, "total", 0L, "bytes", bytes) : seek.progress(bytes));
+                            if (height != 0) {
+                                data.put("height", (long) height);
+                                data.put("targetSeen", fragments.targetSeen() ? 1L : 0L);
+                                data.put("videoBeginning", fragments.videoBeginning() ? 1L : 0L);
+                            }
+                            UiProtocol.emit("progress", data);
+                        }, seek);
                         reader.read(pipe, fragments);
                     } finally {
                         stopBrowser(browser);

@@ -20,6 +20,69 @@ class ChromePlaybackTest {
                 number(3, duration), field(5, text(mime))));
     }
 
+    private static byte[] box(String name, byte[] bytes) {
+        return ByteBuffer.allocate(8 + bytes.length).putInt(8 + bytes.length).put(text(name)).put(bytes).array();
+    }
+
+    private static byte[] videoInit(String codec, int height) {
+        byte[] visual = ByteBuffer.allocate(78).putShort(24, (short) 1280).putShort(26, (short) height).array();
+        byte[] box = box("stsd", concat(ByteBuffer.allocate(8).putInt(4, 1).array(), box(codec, visual)));
+        for (String type : List.of("stbl", "minf", "mdia", "trak", "moov")) box = box(type, box);
+        return concat(box("ftyp", new byte[8]), box);
+    }
+
+    @Test void strictQualityRequiresTheSelectedBeginningAndDoesNotStageOtherResolutions() throws Exception {
+        for (int height : List.of(720, 1080)) {
+            var seen = new ArrayList<PlayedFragments.Part>();
+            var source = new PlayedFragments("own-video", Files.createTempDirectory(temp,"quality"),
+                    (part, init) -> seen.add(part), height);
+            byte[] media = {5};
+            source.accept(concat(format(1,true,6000),format(2,true,6000),format(3,false,6000),
+                    segment(1,0,videoInit("av01",360)),segment(1,1,media),segment(2,1,media)));
+            assertEquals(0,source.bytes());
+            assertFalse(source.targetSeen());
+            source.accept(concat(segment(2,0,videoInit("av01",height)),segment(2,2,media),segment(2,3,media),
+                    segment(3,0,media),segment(3,1,media),segment(3,2,media),segment(3,3,media)));
+            assertTrue(source.targetSeen());
+            assertFalse(source.videoBeginning());
+            assertNull(source.complete());
+            assertEquals(5,seen.size());
+            source.accept(segment(2,1,media));
+            assertTrue(source.videoBeginning());
+            var pair = source.complete();
+            assertNotNull(pair);
+            assertEquals(List.of(0L,2000L,4000L),pair.video().parts().stream().map(PlayedFragments.Part::start).toList());
+            assertEquals(1,pair.video().parts().stream().map(PlayedFragments.Part::format).distinct().count());
+            assertEquals(3,pair.audio().parts().size());
+        }
+    }
+
+    @Test void fixedQualityCannotFillMiddleGapWithALowerRenditionOrIgnoreRefusal() throws Exception {
+        var source = new PlayedFragments("own-video", temp, (p,i) -> {}, 1080);
+        byte[] media = {3};
+        source.accept(concat(format(1,true,6000),format(2,true,6000),format(3,false,6000),
+                segment(1,0,videoInit("av01",720)),segment(2,0,videoInit("av01",1080)),segment(3,0,media),
+                segment(2,1,media),segment(1,2,media),segment(2,3,media),
+                segment(3,1,media),segment(3,2,media),segment(3,3,media)));
+        assertNull(source.complete());
+        assertEquals("PLAYBACK_FORMAT_CHANGED",assertThrows(IOException.class,
+                () -> source.accept(segment(2,0,videoInit("av01",360)))).getMessage());
+        assertThrows(SabrWire.Rejected.class, () -> source.accept(concat(segment(1,1,media), part(44,new byte[0]))));
+        assertThrows(IOException.class, () -> source.accept(part(12,new byte[0])));
+        assertNull(source.complete());
+    }
+
+    @Test void heightRequiresAStructuredClearVisualSampleDescription() {
+        byte[] valid = videoInit("av01",720);
+        assertEquals(720,SabrMp4.videoHeight(valid));
+        assertEquals(1080,SabrMp4.videoHeight(videoInit("avc1",1080)));
+        for (byte[] invalid : List.of(box("free",valid), Arrays.copyOf(valid, valid.length - 1),
+                videoInit("av01",0),videoInit("mp4a",720),videoInit("encv",720),
+                concat(valid,box("pssh",new byte[3])),concat(valid,valid))) {
+            assertThrows(SabrWire.Rejected.class, () -> SabrMp4.videoHeight(invalid));
+        }
+    }
+
     @Test void requiresIndependentCompleteTimelinesAndAcceptsContinuousVideoSwitch() throws Exception {
         var fragments = new PlayedFragments("own-video", temp);
         byte[] init = {1}, payload = {2,3};
@@ -208,6 +271,7 @@ class ChromePlaybackTest {
                 boxes.position(offset+size);
             }
             assertTrue(split > 0);
+            if (video) assertEquals(48, SabrMp4.videoHeight(Arrays.copyOf(media, split)));
             fragments.accept(concat(format(id,video,2000),segment(id,0,Arrays.copyOf(media,split)),
                     segment(id,1,Arrays.copyOfRange(media,split,media.length))));
         }

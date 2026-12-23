@@ -113,15 +113,15 @@ final class PlaybackAssembly {
         args.addAll(List.of("-map", "0:v:0", "-map", "1:a:0", "-map_metadata", "-1", "-map_chapters", "-1",
                 "-c", "copy", "-movflags", "+faststart", file.toString()));
         run(ffmpeg, "mux.log", args, "PLAYBACK_REMUX_FAILED");
-        verify(file, pair.video().end(), pair.audio().end(), checks);
+        verify(file, pair.video().end(), pair.audio().end(), checks, fragments.height());
         return file;
     }
 
     void verify(Path file, long videoMillis, long audioMillis) throws Exception {
-        verify(file, videoMillis, audioMillis, null);
+        verify(file, videoMillis, audioMillis, null, 0);
     }
 
-    private void verify(Path file, long videoMillis, long audioMillis, PlaybackChecks checks) throws Exception {
+    private void verify(Path file, long videoMillis, long audioMillis, PlaybackChecks checks, int height) throws Exception {
         UiProtocol.emit("phase", "VERIFYING");
         run(ffprobe, "streams.json", List.of("-v", "error", "-protocol_whitelist", "file", "-f", "mov",
                 "-show_entries", "stream=codec_type,codec_name,start_time,duration,width,height,channels,nb_frames",
@@ -139,6 +139,8 @@ final class PlaybackAssembly {
                     ? stream.path("width").asInt(0) < 1 || stream.path("height").asInt(0) < 1
                     : stream.path("channels").asInt(0) < 1)) throw new IOException("PLAYBACK_EMPTY_TRACK");
         }
+        if (height != 0 && streams.get(0).path("height").asInt(0) != height)
+            throw new IOException("PLAYBACK_QUALITY_MISMATCH");
         if (checks != null && checks.verify(file, streams.get(0).path("codec_name").asString(""))) return;
         var decode = new ArrayList<>(List.of("-nostdin", "-v", "error", "-xerror", "-err_detect", "explode",
                 "-hwaccel", "none"));
