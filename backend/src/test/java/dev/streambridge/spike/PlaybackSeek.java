@@ -1,8 +1,6 @@
 package dev.streambridge.spike;
 
 import java.io.*;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 
@@ -112,14 +110,9 @@ final class PlaybackSeek implements AutoCloseable {
     }
 
     private void observe(long duration) {
-        try (var input = PlaybackSeek.class.getResourceAsStream("/spike/launcher/playback-slider.ps1")) {
-            if (input == null || closing || !browser.isAlive()) return;
-            String script = new String(input.readAllBytes(), StandardCharsets.UTF_8);
-            String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
-            Path shell = Path.of(System.getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-            var builder = new ProcessBuilder(shell.toString(), "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded);
-            builder.environment().put("SB_WINDOW_PID", Long.toString(browser.pid()));
-            builder.environment().put("SB_DURATION_MS", Long.toString(duration));
+        try {
+            if (closing || !browser.isAlive()) return;
+            var builder = PlaybackWindow.command("slider", browser.pid(), duration);
             builder.environment().put("SB_FIXED_QUALITY", Boolean.toString(fixedQuality));
             builder.redirectError(ProcessBuilder.Redirect.DISCARD);
             Process worker = builder.start();
