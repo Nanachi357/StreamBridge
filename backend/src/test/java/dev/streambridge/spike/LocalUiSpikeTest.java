@@ -77,6 +77,21 @@ class LocalUiSpikeTest {
         launch();
         assertEquals("edge",UiProtocol.object(get("/api/state",app.key()).body()).get("discoveryBrowser"));
     }
+    @Test void onlyRequestedFixedQualityControlsTheBrowserMenu() {
+        String page = "https://example.org/video";
+        var base = List.of(page, "clip", root.toString(), "--ui");
+        assertEquals(base, List.of(LocalUiSession.playbackArgs(page, "clip", root, 0, true, false)));
+        for (boolean autoSelect : List.of(true, false)) {
+            for (boolean accelerate : List.of(true, false)) {
+                var expected = new ArrayList<>(base);
+                expected.add("--height=720");
+                if (autoSelect) expected.add("--select-quality");
+                if (accelerate) expected.add("--accelerate");
+                assertEquals(expected, List.of(LocalUiSession.playbackArgs(page, "clip", root, 720, autoSelect, accelerate)));
+            }
+        }
+    }
+
     @Test void nativePlaybackValidatesSourceAndHonorsTheActiveWorkerAndOrigin() throws Exception {
         var input = Map.of("url","https://example.org/watch","asset","clip-1");
         for (var value : List.of("360", "720p", "--accelerate", "", 1080)) {

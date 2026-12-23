@@ -74,6 +74,43 @@ test('native playback takes a confirmed opaque id, reports received bytes and re
  assert.equal(JSON.parse(f.requests.at(-1).options.body).quality,'1080');
 });
 
+test('fixed quality offers one menu attempt independent of acceleration and remembers manual mode',async()=>{
+ const f=fixture('#valid');await tick();f.emit();
+ const quality=f.element('native-quality'), select=f.element('native-select-quality');
+ assert.equal(f.element('native-quality-options').hidden,true);
+ f.element('page-url').value='https://example.org/watch';
+ f.element('native-source').value='clip';
+ quality.value='720';quality.events.change();
+ assert.equal(f.element('native-quality-options').hidden,false);
+ select.checked=true;
+ f.element('native-playback-form').requestSubmit();await tick();
+ assert.deepEqual(JSON.parse(f.requests.at(-1).options.body),{
+  url:'https://example.org/watch',asset:'clip',quality:'720',selectQuality:true,accelerate:false});
+ Object.assign(f.state,{nativePlayback:true,workerAlive:true,status:'RUNNING',phase:'NATIVE_PLAYBACK'});f.emit();
+ assert.equal(select.disabled,true);
+ Object.assign(f.state,{workerAlive:false,status:'FAILED',phase:'FINISHED'});f.emit();
+ select.checked=false;f.element('restart-search').events.click();await tick();
+ assert.equal(JSON.parse(f.requests.at(-1).options.body).selectQuality,false);
+ quality.value='auto';quality.events.change();
+ assert.equal(f.element('native-quality-options').hidden,true);
+});
+
+test('selecting, confirmed menu, actual frames and manual fallback have separate hints',async()=>{
+ const f=fixture('#valid');await tick();
+ const progress={bytes:100,height:1080,targetSeen:0,videoBeginning:0};
+ const detail=f.element('transfer-detail');
+ Object.assign(f.state,{nativePlayback:true,workerAlive:true,status:'RUNNING',phase:'NATIVE_PLAYBACK',qualitySelection:'SELECTING',progress});f.emit();
+ assert.match(detail.textContent,/Вибираємо 1080p/);
+ f.state.qualitySelection='SELECTED';f.emit();
+ assert.match(detail.textContent,/У меню вибрано 1080p.*Чекаємо/);
+ assert.doesNotMatch(detail.textContent,/Отримали початок/);
+ f.state.qualitySelection='MANUAL';f.emit();
+ assert.match(detail.textContent,/1080p вручну/);
+ progress.targetSeen=1;f.emit();assert.match(detail.textContent,/Перемотай/);
+ progress.videoBeginning=1;f.emit();assert.match(detail.textContent,/Початок отримано/);
+ f.state.qualitySelection='SELECTED';f.emit();assert.match(detail.textContent,/початок у 1080p/);
+});
+
 test('fixed quality reports the actual start, not the first fragment of any quality',async()=>{
  const f=fixture('#valid');await tick();
  const detail=f.element('transfer-detail');

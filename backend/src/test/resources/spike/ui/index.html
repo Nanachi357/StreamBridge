@@ -14,7 +14,10 @@
         <option value="720">Тільки 720p</option>
         <option value="1080">Тільки 1080p</option>
       </select>
-      <p class="muted">Для 720p або 1080p вибери таку саму якість у плеєрі Chrome. Якщо бракує початку, поверни повзунок на початок. З прискоренням StreamBridge спробує зробити це сам. Якщо плеєр не пропонує потрібну якість, скасуй збір і вибери іншу.</p>
+      <div id="native-quality-options" hidden>
+        <label><input type="checkbox" id="native-select-quality" checked> Вибрати цю якість у плеєрі Chrome автоматично</label>
+        <p class="muted">Після Play залиш плеєр видимим. StreamBridge один раз спробує вибрати якість через меню плеєра. Якщо не вдасться, вибери її вручну в тому самому вікні.</p>
+      </div>
       <label><input type="checkbox" id="native-accelerate"> Прискорити завантаження перемотуванням</label>
       <p class="muted">Залиш плеєр видимим в окремому вікні Chrome. StreamBridge натискатиме повзунок у межах уже отриманого відео й звуку. Якщо повзунок недоступний, збір продовжиться у звичайному темпі.</p>
       <button id="native-start" type="submit" disabled>Відкрити Chrome та зберегти відео</button></form>

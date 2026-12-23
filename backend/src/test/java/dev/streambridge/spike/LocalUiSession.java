@@ -32,6 +32,7 @@ final class LocalUiSession implements AutoCloseable {
     private Object playback = Map.of();
     private DiscoveryBrowser discoveryBrowser;
     private boolean nativePlayback;
+    private String qualitySelection = "";
     private String pinRequest="",pinReply="",pinError="";
     private Map<String, Object> review = Map.of(), progress = Map.of();
     private Map<String, Object> mediaSummary = Map.of();
@@ -79,6 +80,7 @@ final class LocalUiSession implements AutoCloseable {
         result.put("discoveryActivity", discoveryActivity);
         result.put("playback", playback);
         result.put("nativePlayback", nativePlayback);
+        result.put("qualitySelection", qualitySelection);
         result.put("discoveryBrowser", discoveryBrowser == null ? "" : discoveryBrowser.argument());
         result.put("cleanupUncertain", cleanupUncertain); result.put("workerAlive", process != null && process.isAlive());
         result.put("fileReady", status.equals("SUCCEEDED") && published != null);
@@ -103,17 +105,22 @@ final class LocalUiSession implements AutoCloseable {
     synchronized void start(String url, DiscoveryBrowser browser) throws IOException {
         start(url,browser,launcher,false);
     }
-    synchronized void startPlayback(String url, String asset, boolean accelerate, String quality) throws IOException {
+    synchronized void startPlayback(String url, String asset, boolean accelerate, String quality, boolean select) throws IOException {
         if(asset==null || !asset.matches("[A-Za-z0-9_-]{1,128}"))throw new IllegalArgumentException("INVALID_SOURCE_ID");
         int height = ChromePlayback.parseHeight(quality);
-        start(url, DiscoveryBrowser.CHROME, (page, dir, browser) -> {
-            var args = new ArrayList<>(List.of(page, asset, dir.toString(), "--ui"));
-            if (height != 0) args.add("--height=" + height);
-            if (accelerate) args.add("--accelerate");
-            return LauncherSettings.childJava(ChromePlayback.class, args.toArray(String[]::new))
-                    .redirectErrorStream(true).start();
-        }, true);
+        start(url, DiscoveryBrowser.CHROME, (page, dir, browser) ->
+                LauncherSettings.childJava(ChromePlayback.class, playbackArgs(page, asset, dir, height, select, accelerate))
+                        .redirectErrorStream(true).start(), true);
     }
+
+    static String[] playbackArgs(String page, String asset, Path dir, int height, boolean select, boolean accelerate) {
+        var args = new ArrayList<>(List.of(page, asset, dir.toString(), "--ui"));
+        if (height != 0) args.add("--height=" + height);
+        if (height != 0 && select) args.add("--select-quality");
+        if (accelerate) args.add("--accelerate");
+        return args.toArray(String[]::new);
+    }
+
     private void start(String url,DiscoveryBrowser browser,Launcher launch,boolean nativeMode) throws IOException {
         Objects.requireNonNull(browser);
         if (closing || status.equals("RUNNING") || choosingFolder || process != null && process.isAlive()) throw new IllegalStateException("WORKER_ACTIVE");
@@ -129,6 +136,7 @@ final class LocalUiSession implements AutoCloseable {
         discoveryId = UUID.randomUUID().toString(); downloadId = "";
         discoveryBrowser = browser;
         nativePlayback = nativeMode;
+        qualitySelection = "";
         status = "RUNNING"; phase = "STARTING"; changed();
         try {
             process = launch.launch(url, runDirectory, browser);
@@ -327,6 +335,11 @@ final class LocalUiSession implements AutoCloseable {
                 review = Map.copyOf((Map<String, Object>) data); phase = "AWAITING_CONFIRMATION";
                 mediaSummary = Map.of("segmentCount", number(review.get("segments")), "durationSeconds", number(review.get("seconds")));
             } }
+            case "qualitySelection" -> {
+                if (!nativePlayback || !Set.of("SELECTING", "SELECTED", "MANUAL").contains(allowedCode(data)))
+                    throw new IOException("INVALID_QUALITY_SELECTION");
+                qualitySelection = (String) data;
+            }
             case "progress" -> {
                 var raw = (Map<String, Object>) data;
                 progress = Map.of("completed", number(raw.get("completed")), "total", number(raw.get("total")),

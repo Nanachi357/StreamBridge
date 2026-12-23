@@ -150,6 +150,7 @@ function controls(){
  $('selection-panel').hidden=!!state?.nativePlayback;
  $('native-start').disabled=$('start').disabled;
  $('native-quality').disabled=$('start').disabled;
+ $('native-select-quality').disabled=$('start').disabled;
  $('native-accelerate').disabled=$('start').disabled;
  $('native-source').disabled=$('start').disabled;
 }
@@ -158,9 +159,21 @@ function transferProgress(){
  const steps={NATIVE_PLAYBACK:'Залиш відео грати. Очікуємо повні доріжки відео та звуку від початку до кінця.',FETCHING:'Отримуємо відео й аудіо частинами. Відсоток стосується кількості сегментів, а не всього завдання.',PROBING:'Перевіряємо отриману доріжку. Якщо аудіо окреме, далі буде отримано його сегменти.',REMUXING:'Усі сегменти отримано. Складаємо MP4 без перекодування; файл ще не готовий.',VERIFYING:'MP4 зібрано. Перевіряємо весь файл, його тривалість і роздільність. Це може тривати довше за складання.',SAVING:'Перевірки пройдено. Записуємо файл у вибрану папку; дочекайся повідомлення «Готово».',CANCELLING:'Очікуємо завершення процесів і очищення тимчасових файлів. Новий пошук стане доступним після завершення.'};
  if(phase==='NATIVE_PLAYBACK'&&[720,1080].includes(p.height)){
   const quality=p.height+'p';
-  steps.NATIVE_PLAYBACK=!p.targetSeen?`У плеєрі Chrome вибери ${quality}. Чекаємо на фрагменти цієї якості.`
-   :!p.videoBeginning?`Бачимо ${quality}, але бракує початку. Якщо збір не просувається, перемотай відео на початок у Chrome.`
-   :`Отримали початок у ${quality}. Залиш цю якість у плеєрі до завершення збору.`;
+  const selection=state.qualitySelection;
+  if(selection==='SELECTING'){
+   steps.NATIVE_PLAYBACK=`Вибираємо ${quality} у Chrome. Залиш плеєр видимим і зачекай, поки закриється меню.`;
+  }else if(selection==='MANUAL'){
+   steps.NATIVE_PLAYBACK=p.targetSeen
+    ?`Бачимо ${quality}. Перевір вручну, що в Chrome вибрано ${quality}, а не «Авто».${p.videoBeginning?' Початок отримано.':' Перемотай на початок, якщо збір не просувається.'}`
+    :`У плеєрі Chrome вибери ${quality} вручну й залиш відео грати. Якщо такої якості немає, скасуй збір і вибери іншу.`;
+  }else if(!p.targetSeen){
+   steps.NATIVE_PLAYBACK=selection==='SELECTED'
+    ?`У меню вибрано ${quality}. Чекаємо на фрагменти цієї якості. Якщо вони не з’являться, перевір якість у Chrome.`
+    :`У плеєрі Chrome вибери ${quality}. Чекаємо на фрагменти цієї якості.`;
+  }else{
+   steps.NATIVE_PLAYBACK=!p.videoBeginning?`Бачимо ${quality}, але бракує початку. Якщо збір не просувається, перемотай відео на початок у Chrome.`
+    :`Отримали початок у ${quality}. Залиш цю якість у плеєрі до завершення збору.`;
+  }
  }
  const active=state?.status==='RUNNING'&&!!steps[phase];
  $('transfer-detail').textContent=!online&&active?'Зв’язок втрачено. Це останні отримані дані; поточний прогрес невідомий. Операція могла продовжитися.':active?steps[phase]:'';
@@ -309,6 +322,11 @@ function suggestPlaybackId(){
  } catch { $('native-source').value=''; }
 }
 $('page-url').addEventListener('input',suggestPlaybackId);
+function showQualityOptions(){
+ $('native-quality-options').hidden=!['720','1080'].includes($('native-quality').value);
+}
+$('native-quality').addEventListener('change',showQualityOptions);
+showQualityOptions();
 $('native-playback-form').addEventListener('submit',event=>{
  event.preventDefault();
  if($('native-start').disabled)return;
@@ -319,7 +337,9 @@ $('native-playback-form').addEventListener('submit',event=>{
   return;
  }
  const quality=$('native-quality').value||'auto';
- catalogRevision=-1;command('/api/chrome-playback',{url,asset,accelerate:$('native-accelerate').checked===true,quality});
+ const request={url,asset,accelerate:$('native-accelerate').checked===true,quality};
+ if(quality!=='auto')request.selectQuality=$('native-select-quality').checked===true;
+ catalogRevision=-1;command('/api/chrome-playback',request);
 });
 $('start-form').addEventListener('submit',event=>{event.preventDefault();if(!state?.workerAlive){catalogRevision=-1;command('/api/start',{url:$('page-url').value.trim()});}});
  $('restart-search').addEventListener('click',()=>{if(!$('restart-search').disabled)$(state?.nativePlayback?'native-playback-form':'start-form').requestSubmit();});
