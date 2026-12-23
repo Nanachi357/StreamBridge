@@ -16,6 +16,24 @@ class PlaybackSeekTest {
         return new PlayedFragments.Part(format, start, duration, Path.of("piece"));
     }
 
+    @Test void menuSelectionBlocksBothForwardSeeksAndRewinds() {
+        for (int start : List.of(0, 10_000)) {
+            var seek = new PlaybackSeek(null, true);
+            seek.record(piece(true, start, 50_000), 0);
+            seek.record(piece(false, 0, 60_000), 0);
+            seek.selectingQuality(true);
+            seek.readyAt(20_000);
+            assertEquals(0, seek.goal(20_001, 15_000, 300_000));
+            seek.selectingQuality(false);
+            long now = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime());
+            seek.readyAt(now);
+            assertEquals(0, seek.goal(now, 15_000, 300_000));
+            long resumed = Math.max(40_000, now + 3000);
+            seek.readyAt(resumed);
+            assertEquals(start == 0 ? 42_200 : PlaybackSeek.REWIND, seek.goal(resumed, 15_000, 300_000));
+        }
+    }
+
     @Test void waitsForBothTracksAndNeverSkipsAnUnfilledGap() {
         var seek = new PlaybackSeek(null);
         seek.record(piece(true, 0, 60_000), 0);

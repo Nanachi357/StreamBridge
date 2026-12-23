@@ -23,6 +23,13 @@ final class PlaybackSeek implements AutoCloseable {
     private final boolean fixedQuality;
     private long rewindAt = -1;
     private int rewinds;
+    private boolean choosingQuality;
+    private long resumeAfter;
+
+    synchronized void selectingQuality(boolean selecting) {
+        if (!selecting) resumeAfter = now() + 2500;
+        choosingQuality = selecting;
+    }
 
     PlaybackSeek(Process browser) { this(browser, false); }
 
@@ -78,7 +85,7 @@ final class PlaybackSeek implements AutoCloseable {
 
     // Act just after an intact response, never beyond the common buffered prefix.
     synchronized long goal(long time, long position, long maximum) {
-        if (!eligible() || closing || ready == -1 || time - ready > 190 || time - first < (fixedQuality ? QUALITY_SELECTION_MS : 2500) ||
+        if (choosingQuality || (resumeAfter != 0 && time < resumeAfter) || !eligible() || closing || ready == -1 || time - ready > 190 || time - first < (fixedQuality ? QUALITY_SELECTION_MS : 2500) ||
                 position < 0 || Math.abs(maximum - video.duration) >= 2000) return 0;
         // Only a real fragment starting at zero confirms a rewind. Never advance
         // over the initial low-resolution section or repeatedly fight the user.
