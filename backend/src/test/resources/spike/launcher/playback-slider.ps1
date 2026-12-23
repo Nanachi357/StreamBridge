@@ -57,6 +57,9 @@ $filter = [System.Windows.Automation.PropertyCondition]::new(
     [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
     [System.Windows.Automation.ControlType]::Slider)
 $range = [System.Windows.Automation.RangeValuePattern]::Pattern
+$menu = [System.Windows.Automation.PropertyCondition]::new(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::Menu)
 $slider = $null
 while (!$chrome.HasExited) {
     try {
@@ -78,23 +81,29 @@ while (!$chrome.HasExited) {
             $line = [Console]::ReadLine()
             if ($null -eq $line) { exit }
             $goal = [long]$line
-            if ($goal -gt 0 -and $goal -lt $maximum) {
+            $rewind = $goal -eq -1
+            if ($rewind -or ($goal -gt 0 -and $goal -lt $maximum)) {
+                # A transient automatic match must not close the player's quality menu.
+                if ($env:SB_FIXED_QUALITY -eq 'true') {
+                    $open = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $menu)
+                    if ($open -and !$open.Current.IsOffscreen) { continue }
+                }
                 $b = $slider.Current.BoundingRectangle
-                $offset = [int][math]::Floor($b.Width * $goal / $maximum)
+                $offset = if ($rewind) { 1 } else { [int][math]::Floor($b.Width * $goal / $maximum) }
                 if ($b.Width -ge 300 -and $b.Width -le 4000 -and $b.Height -ge 1 -and $b.Height -le 100 -and
-                    $offset -ge 2 -and $offset -lt $b.Width - 1 -and $slider.Current.IsEnabled) {
+                    ($rewind -or $offset -ge 2) -and $offset -lt $b.Width - 1 -and $slider.Current.IsEnabled) {
                     $point = [System.Windows.Point]::new([int]$b.X + $offset, [int]($b.Y + $b.Height / 2))
                     # Some players hide the controls between responses. Hover only in
                     # this window, then require a fresh hit on this exact slider.
                     if (![PlaybackWindow]::Send($handle, $processId, $point.X, $point.Y, $false)) { continue }
                     $hit = [System.Windows.Automation.AutomationElement]::FromPoint($point)
                     if (!$slider.Equals($hit)) {
-                        Start-Sleep -Milliseconds 60
+                        Start-Sleep -Milliseconds $(if ($rewind) { 150 } else { 60 })
                         $hit = [System.Windows.Automation.AutomationElement]::FromPoint($point)
                     }
                     if ($slider.Equals($hit) -and !$chrome.HasExited -and
                         [PlaybackWindow]::Send($handle, $processId, $point.X, $point.Y, $true)) {
-                        [Console]::WriteLine('seek')
+                        if ($rewind) { [Console]::WriteLine('rewind') } else { [Console]::WriteLine('seek') }
                     }
                 }
             }

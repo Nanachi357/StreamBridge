@@ -101,7 +101,7 @@ public final class ChromePlayback {
                 try (var gateway = new BrowserNetworkProxy(); var pipe = new PlaybackPipe()) {
                     Process browser = openBrowser(page, root, gateway, pipe, accelerate);
                     owner.set(browser);
-                    try (var seek = accelerate ? new PlaybackSeek(browser) : null) {
+                    try (var seek = accelerate ? new PlaybackSeek(browser, height != 0) : null) {
                         fragments = new PlayedFragments(asset, root, (part, init) -> {
                             checks.add(part, init);
                             if (seek != null) seek.add(part);

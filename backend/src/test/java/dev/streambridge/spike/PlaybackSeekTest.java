@@ -62,6 +62,42 @@ class PlaybackSeekTest {
         assertTrue(seek.goal(17_050, 8000, 300_000) > 0);
     }
 
+    @Test void fixedQualityRewindsOnlyAtAnIdleBoundaryAndRequiresTheActualPrefix() {
+        var seek = new PlaybackSeek(null,true);
+        var auto = new PlaybackSeek(null);
+        for (var s : List.of(seek,auto)) {
+            s.record(piece(true, 12_000, 38_000), 0);
+            s.record(piece(false, 0, 50_000), 0);
+            s.readyAt(13_000);
+            assertEquals(0, s.goal(13_010, 13_000, 300_000));
+            s.readyAt(17_000);
+        }
+        assertEquals(0, auto.goal(17010, 14_000, 300_000));
+        assertEquals(0, seek.goal(17010, 14_000, 200_000));
+        assertEquals(0, seek.goal(17020, 500, 300_000));
+        assertEquals(PlaybackSeek.REWIND, seek.goal(17030, 14_000, 300_000));
+        seek.readyAt(18000);
+        assertEquals(0, seek.goal(18010, 15_000, 300_000));
+        assertEquals(0L, seek.progress(10).get("completed"));
+        seek.record(piece(true, 0, 12_000), 18100);
+        seek.readyAt(18200);
+        assertEquals(42_200, seek.goal(18210, 0, 300_000));
+    }
+
+    @Test void rewindAttemptsAreBoundedAndNeverIssuedWhileBusy() {
+        var seek = new PlaybackSeek(null,true);
+        seek.record(piece(false, 0, 30_000), 0);
+        seek.record(piece(true, 10_000, 20_000), 0);
+        seek.readyAt(17000);
+        seek.busy();
+        assertEquals(0, seek.goal(17010, 15_000, 300_000));
+        for (int n = 1; n <= 5; n++) {
+            seek.readyAt(16_000 + n * 6000);
+            assertEquals(n <= 3 ? PlaybackSeek.REWIND : 0, seek.goal(16_000 + n * 6000 + 10, 15_000, 300_000));
+        }
+        assertEquals(0L, seek.progress(15).get("completed"));
+    }
+
     private static byte[] header(int offset, int start, int length) {
         return part(20, concat(number(1,7), field(2,text("own-video")), field(13,number(1,1)),
                 number(11,start), number(12,2000), number(14,length), number(17,offset)));
