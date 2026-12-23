@@ -125,7 +125,9 @@ public final class ChromePlayback {
         if (!verified.equals(job.resolve("video.mp4")) || folder.startsWith(job)) throw new IOException("INVALID_OUTPUT_PATH");
         // The destination copy is still private. Finish cleaning this job before publishing.
         return OutputFiles.publish(verified, folder, Thread.currentThread()::isInterrupted, (partial, target) -> {
-            clean(job);
+            // Windows may keep profile files mapped after the last browser exits.
+            // Allow more time here, but keep the shorter cancellation/shutdown budget.
+            clean(job, 100);
             if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
             return OutputFiles.moveCompleted(partial, target);
         });
@@ -168,29 +170,52 @@ public final class ChromePlayback {
     }
 
     private static void clean(Path root) throws IOException {
-        for (int attempt = 0; ; attempt++) {
+        clean(root, 20);
+    }
+
+    private static void clean(Path root, int attempts) throws IOException {
+        for (int attempt = 1; ; attempt++) {
             try {
-                if (Files.notExists(root)) return;
-                Files.walkFileTree(root, new SimpleFileVisitor<>() {
-                    @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
-                        Files.deleteIfExists(file);
-                        return FileVisitResult.CONTINUE;
-                    }
-                    @Override public FileVisitResult postVisitDirectory(Path dir, IOException error) throws IOException {
-                        if (error != null) throw error;
-                        Files.deleteIfExists(dir);
-                        return FileVisitResult.CONTINUE;
-                    }
-                });
+                if (Files.notExists(root, LinkOption.NOFOLLOW_LINKS)) return;
+                var pass = new CleanupPass();
+                Files.walkFileTree(root, pass);
+                if (pass.failure != null) throw pass.failure;
                 return;
             } catch (IOException failure) {
-                if (attempt >= 19) throw new IOException("PLAYBACK_CLEANUP_FAILED", failure);
+                if (attempt >= attempts) throw new IOException("PLAYBACK_CLEANUP_FAILED", failure);
                 try { Thread.sleep(300); }
                 catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     throw new IOException("PLAYBACK_CLEANUP_FAILED", interrupted);
                 }
             }
+        }
+    }
+
+    // One busy profile file must not strand the rest of the media on disk.
+    private static final class CleanupPass extends SimpleFileVisitor<Path> {
+        IOException failure;
+
+        private FileVisitResult remove(Path path) {
+            try {
+                Files.deleteIfExists(path);
+            } catch (IOException busy) {
+                return visitFileFailed(path, busy);
+            }
+            return FileVisitResult.CONTINUE;
+        }
+
+        @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+            return remove(file);
+        }
+
+        @Override public FileVisitResult visitFileFailed(Path file, IOException error) {
+            if (failure == null) failure = error;
+            return FileVisitResult.CONTINUE;
+        }
+
+        @Override public FileVisitResult postVisitDirectory(Path dir, IOException error) {
+            return error == null ? remove(dir) : visitFileFailed(dir, error);
         }
     }
 }

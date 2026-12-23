@@ -122,6 +122,29 @@ class ChromePlaybackTest {
         assertFalse(Files.exists(job));
     }
 
+    @Test void lockedProfileDoesNotBlockMediaCleanupOrPublishPrematurely() throws Exception {
+        if (!System.getProperty("os.name").startsWith("Windows")) return;
+        Path job = Files.createDirectory(temp.resolve("job")), output = Files.createDirectory(temp.resolve("out"));
+        Path busy = Files.createFile(Files.createDirectory(job.resolve("profile")).resolve("metrics"));
+        Path verified = Files.writeString(job.resolve("video.mp4"), "complete");
+        try (var workers = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            java.util.concurrent.Future<Path> publication;
+            try (var lock = Files.newByteChannel(busy, StandardOpenOption.READ,
+                    com.sun.nio.file.ExtendedOpenOption.NOSHARE_DELETE)) {
+                publication = workers.submit(() -> ChromePlayback.publishVerified(job, verified, output));
+                long until = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(8);
+                while (Files.exists(verified) && System.nanoTime() < until) Thread.sleep(25);
+                assertFalse(Files.exists(verified), "remove unlocked media even while profile is locked");
+                assertTrue(Files.exists(busy));
+                assertFalse(publication.isDone());
+                assertFalse(Files.exists(output.resolve("video.mp4")));
+            }
+            Path published = publication.get(8, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals("complete", Files.readString(published));
+            assertFalse(Files.exists(job));
+        }
+    }
+
     @Test void hardwareOnlyAv1EntriesDoNotQualifyAsASoftwareDecoder() throws Exception {
         var hardware = List.of(" V....D av1 AV1", " V..... av1_cuvid AV1 hardware decoder", " V..... av1_qsv AV1");
         var failure = assertThrows(IOException.class, () -> PlaybackAssembly.softwareDecoder(hardware));
