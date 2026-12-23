@@ -79,6 +79,10 @@ class LocalUiSpikeTest {
     }
     @Test void nativePlaybackValidatesSourceAndHonorsTheActiveWorkerAndOrigin() throws Exception {
         var input = Map.of("url","https://example.org/watch","asset","clip-1");
+        for (var value : List.of("360", "720p", "--accelerate", "", 1080)) {
+            assertEquals(400, post("/api/chrome-playback", Map.of(
+                    "url", "https://example.org/watch", "asset", "clip-1", "quality", value)).statusCode());
+        }
         assertEquals(403,post("/api/chrome-playback",input,"https://other.example",app.key()).statusCode());
         assertEquals(400,post("/api/chrome-playback",Map.of("url","file:///private","asset","clip-1")).statusCode());
         assertEquals(400,post("/api/chrome-playback",Map.of("url","https://example.org","asset","../other")).statusCode());

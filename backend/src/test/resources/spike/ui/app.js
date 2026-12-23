@@ -149,12 +149,19 @@ function controls(){
  $('restart-search').disabled=$('start').disabled;
  $('selection-panel').hidden=!!state?.nativePlayback;
  $('native-start').disabled=$('start').disabled;
+ $('native-quality').disabled=$('start').disabled;
  $('native-accelerate').disabled=$('start').disabled;
  $('native-source').disabled=$('start').disabled;
 }
 function transferProgress(){
  const p=state?.progress||{},phase=state?.phase;
  const steps={NATIVE_PLAYBACK:'Залиш відео грати. Очікуємо повні доріжки відео та звуку від початку до кінця.',FETCHING:'Отримуємо відео й аудіо частинами. Відсоток стосується кількості сегментів, а не всього завдання.',PROBING:'Перевіряємо отриману доріжку. Якщо аудіо окреме, далі буде отримано його сегменти.',REMUXING:'Усі сегменти отримано. Складаємо MP4 без перекодування; файл ще не готовий.',VERIFYING:'MP4 зібрано. Перевіряємо весь файл, його тривалість і роздільність. Це може тривати довше за складання.',SAVING:'Перевірки пройдено. Записуємо файл у вибрану папку; дочекайся повідомлення «Готово».',CANCELLING:'Очікуємо завершення процесів і очищення тимчасових файлів. Новий пошук стане доступним після завершення.'};
+ if(phase==='NATIVE_PLAYBACK'&&[720,1080].includes(p.height)){
+  const quality=p.height+'p';
+  steps.NATIVE_PLAYBACK=!p.targetSeen?`У плеєрі Chrome вибери ${quality}. Чекаємо на фрагменти цієї якості.`
+   :!p.videoBeginning?`Бачимо ${quality}, але бракує початку. Якщо збір не просувається, перемотай відео на початок у Chrome.`
+   :`Отримали початок у ${quality}. Залиш цю якість у плеєрі до завершення збору.`;
+ }
  const active=state?.status==='RUNNING'&&!!steps[phase];
  $('transfer-detail').textContent=!online&&active?'Зв’язок втрачено. Це останні отримані дані; поточний прогрес невідомий. Операція могла продовжитися.':active?steps[phase]:'';
  $('progress').hidden=!online||!active||phase==='CANCELLING';
@@ -169,6 +176,7 @@ function transferProgress(){
  $('numbers').textContent=p.total>0?`${online?'Отримано':'Останні дані'}: ${p.completed} / ${p.total} сегментів · ${(p.bytes/1024/1024).toFixed(1)} MiB.${measured?' '+Math.floor(100*p.completed/p.total)+'% сегментів.':''}${state?.fileReady?'':' Це не відсоток готовності файла.'}`:'';
 }
 function failureHelp(code){
+ if(code==='PLAYBACK_QUALITY_MISMATCH')return 'Якість зібраного відео не відповідає вибраній. Файл не збережено. Повтори збір і перевір якість у плеєрі Chrome.';
  if(code==='OUTPUT_SAVE_FAILED')return 'Не вдалося зберегти файл. Перевір вільне місце й доступ до папки або скористайся кнопкою «Вибрати папку…». Потім почни новий пошук; автоматичного повторного збереження немає.';
  if(/_HTTP_STATUS_(401|403|404|410)$/.test(code))return 'Сайт відхилив запит або ресурс уже недоступний. Посилання могло застаріти. Почни новий пошук, запусти потрібне відео й повторно вибери джерело.';
  if(/_IO_TLS(?:_CERTIFICATE|_HANDSHAKE)?$/.test(code))return 'Не вдалося встановити захищене з’єднання із сервером відео. Перевір дату й час Windows та доступність сайту. Перевірка сертифікатів залишається увімкненою; якщо збій повториться, збережи технічний звіт.';
@@ -250,6 +258,7 @@ function display(next){
  if(catalog.evictedManifests>0)$('catalog-note').textContent+=` Пошук продовжується. Для обмеження пам’яті з кешу витіснено плейлистів: ${catalog.evictedManifests}; зберігається до 100 записів, залежно від розміру метаданих. Закріплене джерело та його доріжки захищено від витіснення сторонніми потоками. Для іншого старого джерела повторно запусти потрібний плеєр.`;
  $('phase').textContent=state.phase==='FINISHED'?(endings[state.status]||state.status):(names[state.phase]||state.phase);
  const discoveryErrors={
+   PLAYBACK_PARTIAL_FRAGMENT:'Плеєр передав лише частину фрагмента. Файл не збережено. Спробуй ще раз без прискорення й залиш вибрану якість у плеєрі.',
    PLAYBACK_DEMUXERS_MISSING:'Цьому режиму потрібен FFmpeg із підтримкою MOV і concat. У версії для розробки перевір шлях до медіаінструментів.',
    PLAYBACK_SOFTWARE_AV1_DECODER_MISSING:'Для цього режиму потрібен FFmpeg із програмним декодером AV1 (libdav1d або libaom-av1).',
    PLAYBACK_PROTECTED:'Плеєр отримав зашифрований потік. StreamBridge завершив збирання.',
@@ -309,7 +318,8 @@ $('native-playback-form').addEventListener('submit',event=>{
   $('error').textContent='Введи ідентифікатор відео: до 128 латинських літер, цифр, дефісів і підкреслень.';
   return;
  }
- catalogRevision=-1;command('/api/chrome-playback',{url,asset,accelerate:$('native-accelerate').checked===true});
+ const quality=$('native-quality').value||'auto';
+ catalogRevision=-1;command('/api/chrome-playback',{url,asset,accelerate:$('native-accelerate').checked===true,quality});
 });
 $('start-form').addEventListener('submit',event=>{event.preventDefault();if(!state?.workerAlive){catalogRevision=-1;command('/api/start',{url:$('page-url').value.trim()});}});
  $('restart-search').addEventListener('click',()=>{if(!$('restart-search').disabled)$(state?.nativePlayback?'native-playback-form':'start-form').requestSubmit();});

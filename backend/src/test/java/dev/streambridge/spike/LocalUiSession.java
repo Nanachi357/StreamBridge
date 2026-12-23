@@ -103,10 +103,12 @@ final class LocalUiSession implements AutoCloseable {
     synchronized void start(String url, DiscoveryBrowser browser) throws IOException {
         start(url,browser,launcher,false);
     }
-    synchronized void startPlayback(String url, String asset, boolean accelerate) throws IOException {
+    synchronized void startPlayback(String url, String asset, boolean accelerate, String quality) throws IOException {
         if(asset==null || !asset.matches("[A-Za-z0-9_-]{1,128}"))throw new IllegalArgumentException("INVALID_SOURCE_ID");
+        int height = ChromePlayback.parseHeight(quality);
         start(url, DiscoveryBrowser.CHROME, (page, dir, browser) -> {
             var args = new ArrayList<>(List.of(page, asset, dir.toString(), "--ui"));
+            if (height != 0) args.add("--height=" + height);
             if (accelerate) args.add("--accelerate");
             return LauncherSettings.childJava(ChromePlayback.class, args.toArray(String[]::new))
                     .redirectErrorStream(true).start();
@@ -328,7 +330,10 @@ final class LocalUiSession implements AutoCloseable {
             case "progress" -> {
                 var raw = (Map<String, Object>) data;
                 progress = Map.of("completed", number(raw.get("completed")), "total", number(raw.get("total")),
-                        "bytes", number(raw.get("bytes")), "seeks", number(raw.getOrDefault("seeks", 0)));
+                        "bytes", number(raw.get("bytes")), "seeks", number(raw.getOrDefault("seeks", 0)),
+                        "height", number(raw.getOrDefault("height", 0)),
+                        "targetSeen", number(raw.getOrDefault("targetSeen", 0)),
+                        "videoBeginning", number(raw.getOrDefault("videoBeginning", 0)));
             }
             case "error" -> error = allowedCode(data);
             case "file" -> output = verifiedFile(Path.of((String) data));

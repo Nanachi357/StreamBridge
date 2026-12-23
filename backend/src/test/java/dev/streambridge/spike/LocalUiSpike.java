@@ -97,7 +97,8 @@ public final class LocalUiSpike implements AutoCloseable {
                     session.start(string(request,"url"), browser);
                 }
                 case "/api/chrome-playback" -> session.startPlayback(string(request,"url"),string(request,"asset"),
-                        Boolean.TRUE.equals(request.get("accelerate")));
+                        Boolean.TRUE.equals(request.get("accelerate")),
+                        request.containsKey("quality") ? string(request,"quality") : "auto");
                 case "/api/pin" -> session.pin(string(request,"id"),((Number)request.get("revision")).longValue(),string(request,"candidate"));
                 case "/api/prepare" -> session.prepare(string(request,"id"), ((Number)request.get("revision")).longValue(),
                         string(request,"candidate"), string(request,"variant"), string(request,"audio"));
