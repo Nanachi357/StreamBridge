@@ -99,13 +99,20 @@ jobs:
           $reports = @(Get-ChildItem backend/build/test-results/test -Filter 'TEST-*.xml')
           if ($reports.Count -ne 5) { throw 'Expected five media suites' }
           $candidate = 0
+          $playback = @()
           foreach ($report in $reports) {
             [xml]$xml = Get-Content -LiteralPath $report.FullName -Raw
             $suite = $xml.testsuite
             if ([int]$suite.skipped -ne 0 -or [int]$suite.errors -ne 0 -or [int]$suite.failures -ne 0) { throw "Incomplete media suite: $($suite.name)" }
             if ($suite.name -eq 'dev.streambridge.spike.MinimalFfmpegTest') { $candidate = [int]$suite.tests }
+            if ($suite.name -eq 'dev.streambridge.spike.ChromePlaybackTest') {
+              $playback = @($suite.testcase | ForEach-Object { $_.name.Replace('"', '') })
+            }
           }
           if ($candidate -ne 7) { throw 'Expected all seven minimal FFmpeg cases' }
+          if ($playback -notcontains 'AV1 playback with aac' -or $playback -notcontains 'AV1 playback with opus') {
+            throw 'Expected AV1 playback with both AAC and Opus'
+          }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

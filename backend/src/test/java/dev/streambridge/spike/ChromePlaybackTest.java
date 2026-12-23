@@ -6,6 +6,8 @@ import java.nio.file.*;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static dev.streambridge.spike.SabrTransferTest.*;
@@ -16,6 +18,10 @@ class ChromePlaybackTest {
 
     private static byte[] format(int id, boolean video, int duration) {
         String mime = video ? "video/mp4; codecs=\"av01.0.01M.08\"" : "audio/mp4; codecs=\"mp4a.40.2\"";
+        return format(id, mime, duration);
+    }
+
+    private static byte[] format(int id, String mime, int duration) {
         return part(42, concat(field(1, text("own-video")), field(2, number(1, id)),
                 number(3, duration), field(5, text(mime))));
     }
@@ -243,19 +249,52 @@ class ChromePlaybackTest {
         assertEquals(pair.audio().parts().getFirst().format(),pair.audio().parts().getLast().format());
     }
 
-    @Test void softwareDecodesAnOwnedAv1VideoWithAnIndependentlyReceivedAudioTrack() throws Exception {
-        String configured = System.getenv().getOrDefault("STREAMBRIDGE_FIXTURE_FFMPEG_DIR", System.getenv("STREAMBRIDGE_FFMPEG_DIR"));
-        assumeTrue(configured != null, "requires FFmpeg media fixture tools");
-        Path tools = Path.of(configured);
-        var assembly = new PlaybackAssembly(temp,tools);
+    @ParameterizedTest(name = "AV1 playback with {0}")
+    @ValueSource(strings = {"aac", "opus"})
+    void softwareDecodesAnOwnedAv1VideoWithAnIndependentlyReceivedAudioTrack(String audio) throws Exception {
+        String runtime = System.getenv("STREAMBRIDGE_FFMPEG_DIR");
+        assumeTrue(runtime != null, "requires FFmpeg media tools");
+        Path generator = Path.of(System.getenv().getOrDefault("STREAMBRIDGE_FIXTURE_FFMPEG_DIR", runtime));
+        var assembly = new PlaybackAssembly(temp, Path.of(runtime));
         assembly.checkContainers();
         assembly.checkSoftwareDecoder();
-        var checks = new PlaybackChecks(temp, assembly);
-        var fragments = new PlayedFragments("own-video",temp,checks::add);
+        Path file;
+        try (var checks = new PlaybackChecks(temp, assembly)) {
+            var fragments = new PlayedFragments("own-video",temp,checks::add);
+            generateTracks(generator, audio, fragments);
+            file = assembly.assemble(fragments,fragments.complete(),checks);
+        }
+        assertTrue(Files.exists(temp.resolve("final.hash")));
+        assertFalse(Files.exists(temp.resolve("decode.log")), "both grouped decodes should match the final MP4");
+        assembly.verify(file,2000,2000);
+        assertTrue(Files.exists(temp.resolve("decode.log")));
+        assertTrue(Files.size(file)>100);
+        assertTrue(Files.readString(temp.resolve("streams.json")).contains("\"av1\""));
+        assertTrue(Files.readString(temp.resolve("streams.json")).contains("\"" + audio + "\""));
+        var missingAudio = assertThrows(IOException.class, () -> assembly.verify(temp.resolve("fixture-1.mp4"),2000,2000));
+        assertEquals("PLAYBACK_TRACK_COUNT",missingAudio.getMessage());
+    }
+
+    private void generateTracks(Path generator, String audio, PlayedFragments fragments) throws Exception {
         for (int id : List.of(1,2)) {
             boolean video = id == 1;
+            if (!video && audio.equals("opus")) {
+                Path webm = temp.resolve("audio.webm");
+                HlsDownloadSpike.runChecked(List.of(generator.resolve("ffmpeg.exe").toString(), "-nostdin", "-v", "error",
+                        "-f", "lavfi", "-i", "sine=frequency=523:sample_rate=48000", "-t", "2", "-c:a", "libopus",
+                        "-live", "1", webm.toString()), temp.resolve("generate.log"), 30_000);
+                byte[] media = Files.readAllBytes(webm);
+                // A live WebM fixture has no seek index referencing the first Cluster.
+                var bytes = ByteBuffer.wrap(media);
+                int split = 0;
+                while (split <= media.length - 4 && bytes.getInt(split) != 0x1f43b675) split++;
+                assertTrue(split > 0 && split <= media.length - 4, "missing WebM Cluster");
+                fragments.accept(concat(format(id, "audio/webm; codecs=\"opus\"", 2000),
+                        segment(id,0,Arrays.copyOf(media,split)), segment(id,1,Arrays.copyOfRange(media,split,media.length))));
+                continue;
+            }
             Path file = temp.resolve("fixture-" + id + ".mp4");
-            var command = new ArrayList<>(List.of(tools.resolve("ffmpeg.exe").toString(),"-nostdin","-v","error",
+            var command = new ArrayList<>(List.of(generator.resolve("ffmpeg.exe").toString(),"-nostdin","-v","error",
                     "-f","lavfi","-i",video ? "testsrc2=size=64x48:rate=5" : "sine=frequency=523:sample_rate=48000",
                     "-t","2"));
             command.addAll(video ? List.of("-c:v","libaom-av1","-cpu-used","8","-g","30") : List.of("-c:a","aac"));
@@ -275,18 +314,5 @@ class ChromePlaybackTest {
             fragments.accept(concat(format(id,video,2000),segment(id,0,Arrays.copyOf(media,split)),
                     segment(id,1,Arrays.copyOfRange(media,split,media.length))));
         }
-        Path file;
-        try (checks) {
-            file = assembly.assemble(fragments,fragments.complete(),checks);
-        }
-        assertTrue(Files.exists(temp.resolve("final.hash")));
-        assertFalse(Files.exists(temp.resolve("decode.log")), "both grouped decodes should match the final MP4");
-        assembly.verify(file,2000,2000);
-        assertTrue(Files.exists(temp.resolve("decode.log")));
-        assertTrue(Files.size(file)>100);
-        assertTrue(Files.readString(temp.resolve("streams.json")).contains("\"av1\""));
-        assertTrue(Files.readString(temp.resolve("streams.json")).contains("\"aac\""));
-        var missingAudio = assertThrows(IOException.class, () -> assembly.verify(temp.resolve("fixture-1.mp4"),2000,2000));
-        assertEquals("PLAYBACK_TRACK_COUNT",missingAudio.getMessage());
     }
 }
