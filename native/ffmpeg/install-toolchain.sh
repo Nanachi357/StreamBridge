@@ -4,7 +4,7 @@ snapshot=http://snapshot.debian.org/archive/debian/20261103T000000Z
 printf 'deb [check-valid-until=no] %s bookworm main\n' "$snapshot" > /etc/apt/sources.list
 rm /etc/apt/sources.list.d/debian.sources
 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 update
-packages=(ca-certificates curl xz-utils make gcc libc6-dev gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64 nasm pkg-config gnupg)
+packages=(ca-certificates curl xz-utils make gcc libc6-dev gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64 nasm pkg-config gnupg meson ninja-build)
 mkdir -p /var/cache/apt/archives/partial
 # Use the frozen, signature-checked index. A mirror may provide the exact bytes
 # faster, but must match the SHA-256 from that index; never substitute versions.

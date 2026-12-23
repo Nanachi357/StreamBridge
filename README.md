@@ -68,7 +68,10 @@ paywalls, CAPTCHA and access-control bypasses are outside the project scope.
   collection. StreamBridge checks the selected sequence and compares ordered packet
   hashes with the final MP4. For incompatible groups it decodes the final file instead.
   This mode handles finite, clear SABR/UMP media and requires FFmpeg with the MOV, Matroska
-  and concat demuxers and the MP4 muxer. AV1 video also requires a software decoder (libdav1d or libaom-av1).
+  and concat demuxers and the MP4 muxer. Parallel checks use the framehash muxer
+  and av1_metadata bitstream filter. AV1 video also requires a software decoder
+  (libdav1d or libaom-av1). The [development FFmpeg recipe](native/ffmpeg/README.md)
+  includes libdav1d and these formats. The published alpha.2 tools predate this mode.
   A session accepts up to 4 GiB of selected fragments and 30,000 fragment files.
   Set `STREAMBRIDGE_FFMPEG_DIR` to the directory containing those FFmpeg and FFprobe
   executables when the default media tools lack these features.

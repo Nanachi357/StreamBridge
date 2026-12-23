@@ -5,6 +5,11 @@ license. Copyright belongs to the FFmpeg developers and respective contributors.
 This configuration is licensed under GNU LGPL version 2.1 or later. The full
 license and upstream licensing inventory are in licenses/ffmpeg/.
 
+The avcodec DLL includes the dav1d AV1 decoder by VideoLAN and dav1d authors.
+The original copyright, license, disclaimer and patent notice are included
+in licenses/dav1d/COPYING and licenses/dav1d/PATENTS. The unmodified dav1d
+source and static library build instructions accompany the FFmpeg sources.
+
 This software is based in part on the work of the Independent JPEG Group.
 No local FFmpeg source modifications were made, including to the three JPEG
 source files whose notices are preserved in licenses/ffmpeg/.

@@ -92,12 +92,12 @@ jobs:
           Expand-Archive -LiteralPath $archive -DestinationPath $tools
           "STREAMBRIDGE_FIXTURE_FFMPEG_DIR=$tools/ffmpeg-9.0.2-essentials_build/bin" >> $env:GITHUB_ENV
       - name: Exercise candidate and media integration
-        run: .\backend\gradlew.bat -p backend clean test --tests '*MinimalFfmpegTest' --tests '*HlsPreviewTest' --tests '*RealHlsSampleProbeTest' --tests '*FfmpegTransferTest'
-      - name: Require all six candidate cases and no skipped tests
+        run: .\backend\gradlew.bat -p backend clean test --tests '*MinimalFfmpegTest' --tests '*HlsPreviewTest' --tests '*RealHlsSampleProbeTest' --tests '*FfmpegTransferTest' --tests '*ChromePlaybackTest'
+      - name: Require all seven candidate cases and no skipped tests
         run: |
           $ErrorActionPreference = 'Stop'
           $reports = @(Get-ChildItem backend/build/test-results/test -Filter 'TEST-*.xml')
-          if ($reports.Count -ne 4) { throw 'Expected four media suites' }
+          if ($reports.Count -ne 5) { throw 'Expected five media suites' }
           $candidate = 0
           foreach ($report in $reports) {
             [xml]$xml = Get-Content -LiteralPath $report.FullName -Raw
@@ -105,7 +105,7 @@ jobs:
             if ([int]$suite.skipped -ne 0 -or [int]$suite.errors -ne 0 -or [int]$suite.failures -ne 0) { throw "Incomplete media suite: $($suite.name)" }
             if ($suite.name -eq 'dev.streambridge.spike.MinimalFfmpegTest') { $candidate = [int]$suite.tests }
           }
-          if ($candidate -ne 6) { throw 'Expected all six minimal FFmpeg cases' }
+          if ($candidate -ne 7) { throw 'Expected all seven minimal FFmpeg cases' }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

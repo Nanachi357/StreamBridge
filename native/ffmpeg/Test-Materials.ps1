@@ -7,6 +7,8 @@ New-Item -ItemType Directory -Path $root | Out-Null
 try {
     $lock = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'sources.lock') -Raw | ConvertFrom-StringData
     $cases = @('changed-license', 'missing-source', 'extra-runtime', 'traversal', 'duplicate', 'rehashed-gpl', 'rehashed-source',
+        'rehashed-dav1d-source', 'rehashed-dav1d-notice', 'rehashed-bundle-notice', 'rehashed-dav1d-disabled',
+        'rehashed-LIBDAV1D_DECODER', 'rehashed-CONCAT_DEMUXER', 'rehashed-MATROSKA_DEMUXER', 'rehashed-FRAMEHASH_MUXER',
         'rehashed-config-override', 'rehashed-config-duplicate', 'rehashed-shared-override', 'rehashed-license-override',
         'rehashed-missing-header', 'rehashed-changed-header', 'rehashed-changed-import', 'rehashed-import-evidence',
         'rehashed-truncated-pe', 'rehashed-pe-offset', 'rehashed-delay-import',
@@ -30,6 +32,18 @@ try {
                 [IO.File]::WriteAllText($file, $text)
             }
             'rehashed-source' { Add-Content -LiteralPath (Join-Path $copy "sources/ffmpeg-$($lock.FFMPEG_VERSION).tar.xz") -Value 'tampered' }
+            'rehashed-dav1d-source' { Add-Content -LiteralPath (Join-Path $copy "sources/dav1d-$($lock.DAV1D_VERSION).tar.xz") -Value 'tampered' }
+            'rehashed-dav1d-notice' { Add-Content -LiteralPath (Join-Path $copy 'licenses/dav1d/COPYING') -Value 'tampered' }
+            'rehashed-bundle-notice' { Add-Content -LiteralPath (Join-Path $copy 'NOTICE.txt') -Value 'tampered' }
+            'rehashed-dav1d-disabled' {
+                $file = Join-Path $copy 'evidence/config.h'
+                [IO.File]::WriteAllText($file, [IO.File]::ReadAllText($file).Replace('CONFIG_LIBDAV1D 1','CONFIG_LIBDAV1D 0'))
+            }
+            { $_ -cmatch '^rehashed-[A-Z0-9_]+$' } {
+                $feature = 'CONFIG_' + $case.Substring(9)
+                $file = Join-Path $copy 'evidence/config_components.h'
+                [IO.File]::WriteAllText($file, [IO.File]::ReadAllText($file).Replace("$feature 1","$feature 0"))
+            }
             { $_ -in @('rehashed-config-override','rehashed-config-duplicate','rehashed-shared-override','rehashed-license-override') } {
                 $file = Join-Path $copy 'evidence/config.h'
                 $extra = switch ($case) {
@@ -140,6 +154,11 @@ try {
                 'duplicate' { 'Unsafe or duplicate*' }
                 'rehashed-gpl' { 'Forbidden build feature: GPL' }
                 'rehashed-source' { 'Unexpected FFmpeg source archive.' }
+                'rehashed-dav1d-source' { 'Unexpected dav1d source archive.' }
+                'rehashed-dav1d-notice' { 'Unexpected dav1d notice: COPYING' }
+                'rehashed-bundle-notice' { 'Unexpected bundle notice.' }
+                'rehashed-dav1d-disabled' { 'Missing dav1d library.' }
+                { $_ -cmatch '^rehashed-[A-Z0-9_]+$' } { "Missing playback feature: $feature" }
                 { $_ -in @('rehashed-config-override','rehashed-config-duplicate','rehashed-shared-override','rehashed-license-override') } { 'Ambiguous build configuration.' }
                 { $_ -in @('rehashed-missing-header','rehashed-changed-header') } { 'Development material missing or changed:*' }
                 { $_ -in @('rehashed-config-bare-cr','rehashed-config-control') } { 'Ambiguous build configuration.' }

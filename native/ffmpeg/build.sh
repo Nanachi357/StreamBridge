@@ -9,8 +9,22 @@ if [[ ! -f "/out/sources/$archive" ]]; then
     exit 1
 fi
 echo "$FFMPEG_SHA256  /out/sources/$archive" | sha256sum --check --strict
+dav1d="dav1d-${DAV1D_VERSION}"
+echo "$DAV1D_SHA256  /out/sources/$dav1d.tar.xz" | sha256sum --check --strict
 # Build on the container filesystem, not the Windows bind mount. Never overwrite an output.
 test ! -e /out/runtime
+tar -xJf "/out/sources/$dav1d.tar.xz" --no-same-owner
+# Link only the decoder into avcodec. Keep its tooling and pkg-config files
+# separate from the public FFmpeg headers/import libraries.
+meson setup dav1d-build "$dav1d" --cross-file "$dav1d/package/crossfiles/x86_64-w64-mingw32.meson" \
+    --prefix=/work/decoder --libdir=lib --default-library=static --buildtype=release --wrap-mode=nodownload \
+    -Denable_tools=false -Denable_tests=false -Denable_examples=false -Denable_docs=false \
+    > /out/evidence/dav1d-configure.log 2>&1
+ninja -C dav1d-build -j "${BUILD_JOBS:-4}" install > /out/evidence/dav1d-compile.log 2>&1
+export PKG_CONFIG_LIBDIR=/work/decoder/lib/pkgconfig
+test "$(pkg-config --modversion dav1d)" = "$DAV1D_VERSION"
+mkdir -p /out/licenses/dav1d
+cp "$dav1d/COPYING" "$dav1d/doc/PATENTS" /out/licenses/dav1d/
 tar -xJf "/out/sources/$archive" --no-same-owner
 cd "ffmpeg-${FFMPEG_VERSION}"
 args=(
@@ -20,8 +34,9 @@ args=(
     --disable-gpl --disable-nonfree --disable-version3 --disable-avdevice --disable-ffplay
     --disable-network --disable-hwaccels --disable-encoders
     --enable-encoder=wrapped_avframe,pcm_s16le
-    --disable-demuxers --enable-demuxer=mpegts,mov,aac
-    --disable-muxers --enable-muxer=mp4,null
+    --pkg-config=pkg-config --enable-libdav1d
+    --disable-demuxers --enable-demuxer=mpegts,mov,aac,matroska,concat
+    --disable-muxers --enable-muxer=mp4,null,framehash
     --disable-protocols --enable-protocol=file,pipe
     --extra-ldflags=-static-libgcc
 )

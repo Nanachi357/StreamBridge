@@ -49,6 +49,29 @@ class MinimalFfmpegTest {
         }
     }
 
+    @Test void concatenatesMatroskaAndWebmAndDecodesAv1WithOpusOnCpu() throws Exception {
+        var assembly = new PlaybackAssembly(directory, tools);
+        assembly.checkContainers();
+        assertEquals("libdav1d", assembly.av1Decoder());
+        for (String name : List.of("first.mkv", "second.webm")) {
+            output(name, List.of(generator.toString(), "-nostdin", "-v", "error",
+                    "-f", "lavfi", "-i", "testsrc2=size=128x72:rate=5",
+                    "-f", "lavfi", "-i", "sine=frequency=523:sample_rate=48000", "-t", "1",
+                    "-c:v", "libaom-av1", "-cpu-used", "8", "-threads", "1", "-c:a", "libopus",
+                    directory.resolve(name).toString()));
+        }
+        Path list = Files.write(directory.resolve("clips.ffconcat"), List.of(
+                "ffconcat version 1.0", "file first.mkv", "file second.webm"));
+        Path result = directory.resolve("joined.mp4");
+        output("join", List.of(ffmpeg.toString(), "-nostdin", "-v", "error", "-xerror",
+                "-protocol_whitelist", "file", "-f", "concat", "-safe", "1", "-i", list.toString(),
+                "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", result.toString()));
+        assembly.verify(result, 2000, 2000);
+        String frames = output("frames", List.of(tools.resolve("ffprobe.exe").toString(), "-v", "error",
+                "-count_packets", "-show_entries", "stream=codec_name,nb_read_packets", "-of", "csv=p=0", result.toString()));
+        assertEquals(List.of("av1,10", "opus,102"), frames.lines().toList());
+    }
+
     @ParameterizedTest @ValueSource(strings = {"libx264", "libx265"})
     void previewAndFullTransferPreserveH264OrHevcAndAac(String codec) throws Exception {
         Path input = fixture(codec);

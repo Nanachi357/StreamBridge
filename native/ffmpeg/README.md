@@ -47,27 +47,27 @@ images. Retain the matching source/recipe/notices with any binary release.
 
 Java retrieves HLS manifests and segments. The runtime operates on local files:
 
-- MPEG-TS, MOV/MP4 and raw AAC demuxers; MP4 and null/check-only muxers;
+- MPEG-TS, MOV/MP4, raw AAC, Matroska/WebM and concat demuxers
+- MP4 output, null for decode checks and framehash for packet comparisons
 - built-in decoders, parsers, bitstream filters and non-GPL filters;
 - file and pipe protocols; no HTTP, HTTPS, HLS demuxer or other network protocols;
 - only wrapped-frame and PCM S16LE encoders for decoding verification;
-- no external codec libraries, GPL/nonfree/version3 options, capture devices,
+- no GPL/nonfree/version3 options, capture devices,
   FFplay or hardware-accelerated decoders.
 
 MP4 remux and previews use stream copy, preserving compressed video/audio.
 Output verification still decodes media, so removing all decoders would break
-the application. This is a minimal external-dependency profile, not an exhaustive
-size-optimized codec whitelist. Input/container compatibility remains bounded by
-StreamBridge's supported HLS acquisition path. Legacy direct-HTTP FFmpeg spikes
+the application. Browser playback uses concat with safe relative names for
+single-track MP4s created by StreamBridge. Packet checks use SHA-256 framehash
+and normalize AV1 temporal delimiters. Legacy direct-HTTP FFmpeg spikes
 are intentionally not supported by this runtime.
 
-The MP4 muxer also enables its MOV implementation dependency. AV1 software
-decoding is **not supported** by this profile: upstream's built-in AV1 path
-requires hardware support; external decoders such as dav1d are not included.
-An AV1 MP4 negative control fails decoding on the tested Windows host. Stream
-copy alone is not evidence of compatibility because the application verifies
-decoding before publishing a completed download. Do not present this profile
-as a drop-in replacement for every codec in a full FFmpeg distribution.
+The MP4 muxer also enables its MOV implementation dependency. Meson and Ninja
+cross-compile dav1d as a static library in `/work/decoder` for the shared
+`avcodec-63.dll`. The runtime still has eight files. The software AV1 path
+selects `libdav1d` with hardware acceleration disabled. Rebuild from both
+archives with the supplied recipe to regenerate the private link dependency
+in `libavcodec.pc`. See `licenses/dav1d/` in the bundle for COPYING and PATENTS.
 
 ## Compatibility tests
 
@@ -79,7 +79,7 @@ $env:STREAMBRIDGE_FFMPEG_DIR = (Resolve-Path ./native/ffmpeg/build/candidate/run
 $env:STREAMBRIDGE_FIXTURE_FFMPEG_DIR = 'C:/development-tools/full-ffmpeg/bin'
 $env:STREAMBRIDGE_MINIMAL_FFMPEG_CHECK = '1'
 cd backend
-./gradlew.bat test --tests '*HlsPreviewTest' --tests '*RealHlsSampleProbeTest' --tests '*MinimalFfmpegTest' --tests '*FfmpegTransferTest' --rerun-tasks
+./gradlew.bat test --tests '*HlsPreviewTest' --tests '*RealHlsSampleProbeTest' --tests '*MinimalFfmpegTest' --tests '*FfmpegTransferTest' --tests '*ChromePlaybackTest' --rerun-tasks
 ```
 
 `STREAMBRIDGE_FIXTURE_FFMPEG_DIR` defaults to `STREAMBRIDGE_FFMPEG_DIR` for existing
@@ -124,8 +124,8 @@ not authentication of an untrusted bundle or a substitute for a license review.
 
 The separate **Native FFmpeg build and compatibility** workflow builds the tools
 on Linux with the same Docker recipe, with networking disabled for compilation.
-It verifies and transfers the complete bundle to Windows, then runs all six
-candidate acceptance cases plus preview, acquisition and process-control suites.
+It verifies and transfers the complete bundle to Windows, then runs the
+candidate acceptance cases plus playback, preview, acquisition and process-control suites.
 The full FFmpeg used to generate fixtures stays separate from the candidate.
 The ordinary application workflow remains a separate check.
 
