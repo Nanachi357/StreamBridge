@@ -22,7 +22,7 @@ try {
     $fixture = Join-Path $testRoot 'fixture.tar.xz'
     [IO.File]::WriteAllText($fixture, 'Owned path-resolution fixture; not a real archive.')
     $hash = (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash
-    "FFMPEG_VERSION=fixture`nFFMPEG_SHA256=$hash`nFFMPEG_URL=https://example.invalid/unused" |
+    "FFMPEG_VERSION=fixture`nFFMPEG_SHA256=$hash`nDAV1D_VERSION=fixture`nDAV1D_SHA256=$hash" |
         Set-Content -LiteralPath (Join-Path $recipe.FullName 'sources.lock')
 
     $cases = @(
@@ -39,6 +39,7 @@ try {
         }
         $sources = New-Item -ItemType Directory -Force -Path (Join-Path $case.Expected 'sources')
         Copy-Item -LiteralPath $fixture -Destination (Join-Path $sources.FullName 'ffmpeg-fixture.tar.xz')
+        Copy-Item -LiteralPath $fixture -Destination (Join-Path $sources.FullName 'dav1d-fixture.tar.xz')
         $dockerCalls.Clear()
         $parameters = @{}
         if ($null -ne $case.Argument) { $parameters.OutputDirectory = $case.Argument }

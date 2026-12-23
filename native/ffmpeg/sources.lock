@@ -6,3 +6,11 @@ FFMPEG_URL=https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz
 # Byte-identical release archive; the same pinned SHA-256 is mandatory.
 FFMPEG_MIRROR_URL=https://distfiles.macports.org/ffmpeg/ffmpeg-9.0.2.tar.xz
 FFMPEG_SHA256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
+
+# VideoLAN release archive, checked against the upstream SHA-256 and mirror.
+DAV1D_VERSION=1.5.5
+DAV1D_URL=https://download.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz
+DAV1D_MIRROR_URL=https://distfiles.macports.org/dav1d/dav1d-1.5.5.tar.xz
+DAV1D_SHA256=ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e
+DAV1D_COPYING_SHA256=dd92c3c2247c5651606fc23a5e2d6a1ebc5ace9a3e49cbde0e12f05ad1cb1ee5
+DAV1D_PATENTS_SHA256=335eca574598bf4ca181b12f708d6669e5a5e78c8e1513e5b35fa1f03901484b

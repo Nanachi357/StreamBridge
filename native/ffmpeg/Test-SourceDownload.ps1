@@ -6,7 +6,7 @@ try {
     $fixture = Join-Path $root 'fixture'
     [IO.File]::WriteAllText($fixture, 'Owned source download fixture.')
     $hash = (Get-FileHash -LiteralPath $fixture).Hash
-    "FFMPEG_VERSION=fixture`nFFMPEG_SHA256=$hash`nFFMPEG_URL=https://primary.invalid/source`nFFMPEG_MIRROR_URL=https://mirror.invalid/source" |
+    "FFMPEG_VERSION=fixture`nFFMPEG_SHA256=$hash`nFFMPEG_URL=https://primary.invalid/ffmpeg`nFFMPEG_MIRROR_URL=https://mirror.invalid/ffmpeg`nDAV1D_VERSION=fixture`nDAV1D_SHA256=$hash`nDAV1D_URL=https://primary.invalid/dav1d`nDAV1D_MIRROR_URL=https://mirror.invalid/dav1d" |
         Set-Content -LiteralPath (Join-Path $root 'sources.lock')
     $calls = [Collections.Generic.List[string]]::new()
     function Start-Sleep { param($Seconds) if ($Seconds -ne 2) { throw 'Unexpected delay' } }
@@ -33,35 +33,39 @@ try {
     }
     function curl { Invoke-FakeCurl @args }
     function curl.exe { Invoke-FakeCurl @args }
-    foreach ($mode in @('success','retry','fallback','offline','bad-hash','valid-cache','bad-cache','exception','race')) {
-        $directory = Join-Path $root "output [$mode]"
-        New-Item -ItemType Directory -Path $directory | Out-Null
-        $archive = Join-Path $directory 'ffmpeg-fixture.tar.xz'
-        if ($mode -eq 'valid-cache') { Copy-Item -LiteralPath $fixture -Destination $archive }
-        if ($mode -eq 'bad-cache') { [IO.File]::WriteAllText($archive, 'Invalid existing source') }
-        $calls.Clear()
-        $errorMessage = $null
-        try { $result = & "$root/Get-Source.ps1" -DestinationDirectory $directory }
-        catch { $errorMessage = $_.Exception.Message }
-        $expectedCalls = switch ($mode) { 'retry' {2} 'fallback' {4} 'offline' {6} 'valid-cache' {0} 'bad-cache' {0} default {1} }
-        if ($calls.Count -ne $expectedCalls) { throw "Unexpected attempt count: $mode ($($calls.Count))" }
-        if ($mode -eq 'fallback' -and ($calls[0] -ne 'https://primary.invalid/source' -or $calls[3] -ne 'https://mirror.invalid/source')) { throw 'Wrong fallback order' }
-        if ($mode -in @('success','retry','fallback','valid-cache')) {
-            if ($errorMessage -or $result -ne $archive -or (Get-FileHash -LiteralPath $archive).Hash -ne $hash) { throw "Expected verified source: $mode ($errorMessage)" }
-        } else {
-            $expected = switch ($mode) {
-                'offline' {'Source download failed from both configured servers; no build attempted.'}
-                'exception' {'Simulated curl invocation failure'}
-                'race' {'*'}
-                default {'Source checksum mismatch.'}
+    foreach ($name in 'ffmpeg','dav1d') {
+        $other = if ($name -eq 'ffmpeg') { 'dav1d' } else { 'ffmpeg' }
+        foreach ($mode in @('success','retry','fallback','offline','bad-hash','valid-cache','bad-cache','exception','race')) {
+            $directory = Join-Path $root "output $name [$mode]"
+            New-Item -ItemType Directory -Path $directory | Out-Null
+            $archive = Join-Path $directory "$name-fixture.tar.xz"
+            Copy-Item -LiteralPath $fixture -Destination (Join-Path $directory "$other-fixture.tar.xz")
+            if ($mode -eq 'valid-cache') { Copy-Item -LiteralPath $fixture -Destination $archive }
+            if ($mode -eq 'bad-cache') { [IO.File]::WriteAllText($archive, 'Invalid existing source') }
+            $calls.Clear()
+            $errorMessage = $null
+            try { $result = & "$root/Get-Source.ps1" -DestinationDirectory $directory }
+            catch { $errorMessage = $_.Exception.Message }
+            $expectedCalls = switch ($mode) { 'retry' {2} 'fallback' {4} 'offline' {6} 'valid-cache' {0} 'bad-cache' {0} default {1} }
+            if ($calls.Count -ne $expectedCalls) { throw "Unexpected attempt count: $mode ($($calls.Count))" }
+            if ($mode -eq 'fallback' -and ($calls[0] -ne "https://primary.invalid/$name" -or $calls[3] -ne "https://mirror.invalid/$name")) { throw 'Wrong fallback order' }
+            if ($mode -in @('success','retry','fallback','valid-cache')) {
+                if ($errorMessage -or $result.Count -ne 2 -or $result -notcontains $archive -or (Get-FileHash -LiteralPath $archive).Hash -ne $hash) { throw "Expected verified source: $mode ($errorMessage)" }
+            } else {
+                $expected = switch ($mode) {
+                    'offline' {'Source download failed from both configured servers; no build attempted.'}
+                    'exception' {'Simulated curl invocation failure'}
+                    'race' {'*'}
+                    default {'Source checksum mismatch.'}
+                }
+                if (!$errorMessage -or $errorMessage -notlike $expected) { throw "Unexpected failure: $mode ($errorMessage)" }
+                if ($mode -eq 'race') {
+                    if ([IO.File]::ReadAllText($archive) -ne 'Concurrent writer') { throw 'Concurrent destination overwritten' }
+                } elseif ($mode -ne 'bad-cache' -and (Test-Path -LiteralPath $archive)) { throw 'Unverified source published' }
             }
-            if (!$errorMessage -or $errorMessage -notlike $expected) { throw "Unexpected failure: $mode ($errorMessage)" }
-            if ($mode -eq 'race') {
-                if ([IO.File]::ReadAllText($archive) -ne 'Concurrent writer') { throw 'Concurrent destination overwritten' }
-            } elseif ($mode -ne 'bad-cache' -and (Test-Path -LiteralPath $archive)) { throw 'Unverified source published' }
+            if (@(Get-ChildItem -LiteralPath $directory -Filter '*.partial').Count -ne 0) { throw 'Partial files leaked' }
+            Write-Output "PASS: $name $mode"
         }
-        if (@(Get-ChildItem -LiteralPath $directory -Filter '*.partial').Count -ne 0) { throw 'Partial files leaked' }
-        Write-Output "PASS: $mode"
     }
 } finally {
     $resolved = (Resolve-Path -LiteralPath $root).Path

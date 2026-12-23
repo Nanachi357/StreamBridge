@@ -25,7 +25,7 @@ jobs:
       - name: Test source acquisition without network
         shell: pwsh
         run: ./native/ffmpeg/Test-SourceDownload.ps1
-      - name: Download and verify pinned FFmpeg source
+      - name: Download and verify pinned FFmpeg and dav1d sources
         shell: pwsh
         run: ./native/ffmpeg/Get-Source.ps1 -DestinationDirectory "$env:RUNNER_TEMP/ffmpeg-bundle/sources"
       - name: Build Windows tools with the pinned recipe

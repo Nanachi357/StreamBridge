@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 if (Test-Path -LiteralPath (Join-Path $output 'runtime')) { throw 'Choose a new output directory; existing runtime will not be overwritten.' }
 $lock = Get-Content (Join-Path $PSScriptRoot 'sources.lock') -Raw | ConvertFrom-StringData
-$archive = & (Join-Path $PSScriptRoot 'Get-Source.ps1') -DestinationDirectory (Join-Path $output 'sources')
+$null = & (Join-Path $PSScriptRoot 'Get-Source.ps1') -DestinationDirectory (Join-Path $output 'sources')
 $tag = "streambridge-ffmpeg-builder:$($lock.FFMPEG_VERSION)"
 & docker build --platform linux/amd64 --tag $tag $PSScriptRoot
 if ($LASTEXITCODE -ne 0) { throw 'Toolchain build failed.' }

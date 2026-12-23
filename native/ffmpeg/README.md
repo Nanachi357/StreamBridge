@@ -24,7 +24,8 @@ The Windows CI job runs this check automatically.
 The Docker base digest and dated, signature-checked Debian index fix the
 toolchain inputs. Package downloads from the Debian mirror must match SHA-256
 from that frozen index; otherwise the snapshot is tried. `sources.lock` fixes
-the upstream archive and SHA-256. Compilation runs without network access.
+the FFmpeg and [dav1d](https://download.videolan.org/pub/videolan/dav1d/1.5.5/)
+archives and SHA-256 values. Compilation runs without network access.
 This fixes the recipe inputs; byte-for-byte reproducibility must be measured,
 not assumed. The first build requires downloads and a C compiler; users of the
 eventual installer do not need Docker, a compiler, or a separate FFmpeg install.
@@ -90,7 +91,7 @@ existing simulated process tests. Run the full Java/UI suites before acceptance.
 ## Material checks and CI
 
 `Get-Source.ps1` is shared by the local builder and native CI. It tries the
-official release server, then the pinned MacPorts mirror, with three attempts
+official release server for each archive, then its MacPorts mirror, with three attempts
 per server. Each attempt has a 20-second connection and 60-second total timeout;
 retries wait two seconds. TLS verification stays enabled and redirects must use
 HTTPS. Personal curl configuration is ignored. Failed partial files are deleted.
